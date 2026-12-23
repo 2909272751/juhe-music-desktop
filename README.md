@@ -21,6 +21,15 @@ Android 版「聚合音乐」（`com.wxmusic.app` / `2909272751/wxmusic-player`�
 - **Windows 系统集成**（v0.2.0）：托盘图标（悬停显示歌曲、菜单控制播放/上一首/下一首/退出、双击恢复窗口、可设关闭窗口最小化到托盘）· Windows 媒体卡（SMTC：封面/标题/歌手/进度/播放暂停/上下首/拖动进度）· 硬件媒体键 · 应用内快捷键（空格播放暂停、←/→ ±5 秒）。
 - **应用图标**：与手机端同一套自适应图标（深蓝渐变 + 声波 + 音符），用于窗口/任务栏/托盘/exe/安装包。
 
+## 下载
+
+最新发布：**[v0.2.0](https://github.com/2909272751/juhe-music-desktop/releases/tag/v0.2.0)**
+
+- `JuheMusic-0.2.0-win-x64.zip`（绿色版，86 MB）
+- `JuheMusic-Setup-0.2.0.exe`（安装包，71 MB）
+
+仓库：https://github.com/2909272751/juhe-music-desktop
+
 ## 运行
 
 **绿色版（推荐，已验证）**：解压 `dist\JuheMusic-0.2.0-win-x64.zip`（86 MB）：
