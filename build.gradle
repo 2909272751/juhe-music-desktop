@@ -1,0 +1,126 @@
+plugins {
+    id "org.jetbrains.kotlin.jvm" version "2.0.21"
+    id "org.jetbrains.kotlin.plugin.compose" version "2.0.21"
+    id "org.jetbrains.kotlin.plugin.serialization" version "2.0.21"
+    id "org.jetbrains.compose" version "1.7.3"
+}
+
+group = "com.wxmusic.desktop"
+version = "0.2.0"
+
+dependencies {
+    // Compose Multiplatform Desktop（与 Android 版 Compose 1.7 / Kotlin 2.0.21 对齐）
+    implementation compose.desktop.currentOs
+    implementation compose.material3
+    implementation compose.materialIconsExtended
+
+    // 复用 Android 工程的网络与序列化依赖（同版本）
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0"
+
+    // 音频播放：VLCJ（libvlc 绑定），运行时使用 runtime/vlc-3.0.21 便携版
+    implementation "uk.co.caprica:vlcj:4.8.3"
+}
+
+kotlin {
+    jvmToolchain(17)
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        freeCompilerArgs.addAll("-opt-in=kotlin.RequiresOptIn", "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api", "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi")
+    }
+}
+
+// 源码目录：复用 Android 工程的 core/ 与部分 data/ 文件（见 src/main/kotlin 下的拷贝与 desktop 专属实现）
+sourceSets {
+    main {
+        kotlin.srcDirs = ["src/main/kotlin"]
+    }
+}
+
+tasks.register("runApp", JavaExec) {
+    group = "application"
+    description = "直接运行桌面端（开发调试）；可用 -PappHome=目录 指定数据目录，默认 build/dev-home"
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = "com.wxmusic.desktop.MainKt"
+    workingDir = projectDir
+    def home = project.findProperty("appHome") ?: file("build/dev-home").absolutePath
+    doFirst { file("$home/tmp").mkdirs() }
+    // java.io.tmpdir 必须在 JVM 启动参数里指定：运行期再改属性对已缓存的 TempDirectory 无效（Skiko/JNA 会解压本地库到这里）
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx1g", "-Dwxmusic.home=" + home, "-Djava.io.tmpdir=$home/tmp", "-Djna.tmpdir=$home/tmp", "-Dskiko.data.path=$home/tmp/skiko"]
+    // 可选调试参数：-Ptab=2 启动到设置页；-Pdemo=1/2 自动播放本地文件（2 同时展开全屏播放页）
+    if (project.hasProperty("tab")) jvmArgs += "-Dwxmusic.debug.tab=" + project.property("tab")
+    if (project.hasProperty("demo")) jvmArgs += "-Dwxmusic.debug.demo=" + project.property("demo")
+    // 开发调试时音频下载目录放到数据目录下（不污染用户「音乐」文件夹）
+    systemProperty "wxmusic.musicDir", file("$home/music").absolutePath
+}
+
+// 本地冒烟测试（不联网）：gradle smokeTest
+tasks.register("smokeTest", JavaExec) {
+    group = "verification"
+    description = "本地冒烟测试：VLC 运行时 + MediaProxy Range/缓存 + 引擎播放本地 WAV"
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.wxmusic.desktop.SmokeTest"
+    workingDir = projectDir
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m", "-Dwxmusic.home=" + file("build/smoke-home").absolutePath]
+}
+
+// 离线端到端冒烟：PlaybackController + VLC + 本地曲库
+tasks.register("controllerSmokeTest", JavaExec) {
+    group = "verification"
+    description = "离线端到端冒烟：本地 WAV 入库 → 播放/seek/暂停/下一首/队列/快照"
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.wxmusic.desktop.ControllerSmokeTest"
+    workingDir = projectDir
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m"]
+    if (project.hasProperty("vlc")) jvmArgs += "-Dwxmusic.vlc=" + project.property("vlc")
+}
+
+// 联网代理冒烟（只访问公开示例音频）：MediaProxy Range/缓存 + VLC 经代理播放公网 MP3
+tasks.register("proxyNetTest", JavaExec) {
+    group = "verification"
+    description = "联网代理冒烟：公网示例 MP3/FLAC → MediaProxy → VLC 播放/seek/暂停/播完"
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.wxmusic.desktop.ProxyNetTest"
+    workingDir = projectDir
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m"]
+}
+
+// 可执行 fat jar（含全部依赖；由 scripts/package.ps1 配合 jlink 精简运行时 + jpackage 生成 Windows 发行目录）
+tasks.named("jar") {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+            "Main-Class": "com.wxmusic.desktop.MainKt",
+            "Implementation-Title": "JuheMusic Desktop",
+            "Implementation-Version": project.version.toString()
+        )
+    }
+    from({
+        configurations.runtimeClasspath.filter { it.exists() }.collect { zipTree(it) }
+    }) {
+        exclude "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF", "module-info.class", "META-INF/versions/*/module-info.class"
+        // 只保留源码里实际用到的 Material 图标（material-icons-extended 全量约 84 MB；用到的 50 个图标约 0.3 MB）
+        // 通过扫描 Kotlin 源码里的 Icons.Rounded.X / Icons.AutoMirrored.Rounded.X 生成白名单，未用到的一律不打包。
+        def iconNames = new LinkedHashSet<String>()
+        def iconRegex = java.util.regex.Pattern.compile('Icons\\.(?:AutoMirrored\\.)?(?:Rounded|Filled|Outlined|Sharp|TwoTone)\\.([A-Za-z0-9_]+)')
+        fileTree("src/main/kotlin") { include "**/*.kt" }.each { f ->
+            def m = iconRegex.matcher(f.getText("UTF-8"))
+            while (m.find()) iconNames.add(m.group(1))
+        }
+        exclude { d ->
+            def path = d.path.replace('\\', '/')
+            if (!path.startsWith('androidx/compose/material/icons/')) return false
+            if (path == 'androidx/compose/material/icons/Icons.class') return false
+            if (path.startsWith('androidx/compose/material/icons/Icons$')) return false
+            def file = path.substring(path.lastIndexOf('/') + 1)
+            if (!file.endsWith('Kt.class')) return true
+            def name = file.substring(0, file.length() - 'Kt.class'.length())
+            return !iconNames.contains(name)
+        }
+    }
+}

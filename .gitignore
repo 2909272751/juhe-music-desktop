@@ -1,0 +1,15 @@
+# 构建与缓存
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+build-*.log
+.scratch/
+local.properties
+media-helper/bin/
+media-helper/obj/
+
+# 二进制运行时与发布产物：由 scripts/build.ps1 生成（VLC 便携运行时需从 VideoLAN 下载后放到 runtime/）
+runtime/
+dist/
