@@ -191,7 +191,9 @@ private fun AppRoot(app: WxApp) {
     val dnav: DiscoverNav = remember { app.discoverNav }
     var tab by remember { mutableIntStateOf(System.getProperty("wxmusic.debug.tab")?.toIntOrNull()?.coerceIn(0, 2) ?: 0) }
     var queueOpen by remember { mutableStateOf(false) }
-    var qqLoginOpen by remember { mutableStateOf(false) }
+    // QQ 登录弹窗：-1 关闭；0 扫码；1 粘贴 Cookie
+    var qqLoginMode by remember { mutableIntStateOf(System.getProperty("wxmusic.debug.qqLogin")?.toIntOrNull() ?: -1) }
+    val qqLoginOpen = qqLoginMode >= 0
     var openNowPlaying by remember { mutableStateOf(false) }
     var npMounted by remember { mutableStateOf(false) }
     // v2.2.10：迷你条上滑跟手展开进度（0..1）；拖动中让全屏页露出到手指位置
@@ -218,6 +220,8 @@ private fun AppRoot(app: WxApp) {
         }
     }
     LaunchedEffect(settings.apiKey) { app.api.apiKey = settings.apiKey.trim() }
+    // 调试/自动化验证：-Dwxmusic.debug.skipIntro=1 跳过首次使用提示框（只读本次运行，不写设置）
+    val skipIntro = remember { System.getProperty("wxmusic.debug.skipIntro") == "1" }
 
     // 首次使用：积分消耗说明（每次安装一次）
     var showPointsIntro by remember { mutableStateOf(!settings.pointsTipShown) }
@@ -241,10 +245,14 @@ private fun AppRoot(app: WxApp) {
                     when (tab) {
                         0 -> SearchPage(
                             app = app, ctrl = ctrl, onNavigateSettings = { tab = 2 }, onNavigateLibrary = { tab = 1 },
-                            bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onRequestQqLogin = { qqLoginOpen = true }
+                            bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onRequestQqLogin = { qqLoginMode = 0 }
                         )
                         1 -> LibraryPage(app = app, bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onGoSearch = { tab = 0 })
-                        else -> SettingsPage(app = app, bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp))
+                        else -> SettingsPage(
+                            app = app,
+                            bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            onRequestQqLogin = { mode -> qqLoginMode = mode }
+                        )
                     }
                 }
             }
@@ -297,7 +305,17 @@ private fun AppRoot(app: WxApp) {
         // ---------- 播放队列抽屉 ----------
         QueueSheet(app = app, visible = queueOpen, onDismiss = { queueOpen = false })
         // ---------- QQ 音乐账号登录 ----------
-        if (qqLoginOpen) QqLoginDialog(app, onDismiss = { qqLoginOpen = false }, onLoggedIn = { if (app.repo.qqLoggedIn()) ctrl.searchOnlineFromRecords("qq_acct") })
+        if (qqLoginMode >= 0) {
+            QqLoginDialog(
+                app,
+                initialMode = qqLoginMode,
+                onDismiss = { qqLoginMode = -1 },
+                onLoggedIn = {
+                    qqLoginMode = -1
+                    if (app.repo.qqLoggedIn()) ctrl.searchOnlineFromRecords("qq_acct")
+                }
+            )
+        }
         // ---------- Toast ----------
         ToastHost(
             toast = toastState?.let { ToastData(it.id, it.text, it.isError) },
@@ -305,7 +323,7 @@ private fun AppRoot(app: WxApp) {
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp)
         )
         // ---------- 首次使用：积分说明 ----------
-        if (showPointsIntro) {
+        if (showPointsIntro && !skipIntro) {
             ConfirmDialog(
                 title = "聚合音乐",
                 message = "在线搜索与解析会消耗万象数据 API 的积分（入库、命中入库记录、本地文件、QQ音乐账号音源为 0 积分）。",

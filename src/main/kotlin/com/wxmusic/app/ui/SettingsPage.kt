@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -110,7 +109,13 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modifier = Modifier) {
+fun SettingsPage(
+    app: WxApp,
+    bottomContentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    /** 请求打开 QQ 音乐登录弹窗：0 = 扫码登录，1 = 粘贴 Cookie（由外层渲染 QqLoginDialog） */
+    onRequestQqLogin: ((Int) -> Unit)? = null
+) {
     val s by app.settings.state.collectAsState()
     val ledger by app.ledger.total.collectAsState()
     val saved by app.ledger.savedPoints.collectAsState()
@@ -303,8 +308,6 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                 StaggerCard(0) {
                     val qqCred by app.qqAccount.credential.collectAsState()
                     val qqStatus by app.qqAccount.status.collectAsState()
-                    var showQr by remember { mutableStateOf(false) }
-                    var showCookie by remember { mutableStateOf(false) }
                     var checking by remember { mutableStateOf(false) }
                     SectionCard(Modifier.padding(horizontal = 16.dp), index = "", title = "QQ 音乐账号", subtitle = null) {
                         val cred = qqCred
@@ -356,7 +359,6 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         Spacer(Modifier.height(12.dp))
                         var showOwnCookie by remember(cred.musicid) { mutableStateOf(false) }
                         val ownCookie = remember(cred.musicid, cred.musickey) { app.qqAccount.exportCookie().orEmpty() }
-                        val clipboard = LocalClipboardManager.current
                         Row(
                             Modifier.fillMaxWidth().pressScale(0.98f, true) { showOwnCookie = !showOwnCookie }
                                 .clip(RoundedCornerShape(14.dp)).background(Color(0x0AFFFFFF))
@@ -408,8 +410,12 @@ fun SettingsPage(app: WxApp, bottomContentPadding: PaddingValues, modifier: Modi
                         }
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GradientButton("扫码登录（QQ / 微信）", onClick = { showQr = true })
-                            GhostButton("粘贴 Cookie") { showCookie = true }
+                            GradientButton("扫码登录（QQ / 微信）", onClick = {
+                                if (onRequestQqLogin != null) onRequestQqLogin(0) else app.showToast("登录弹窗不可用，请重启应用后重试", true)
+                            })
+                            GhostButton("粘贴 Cookie") {
+                                if (onRequestQqLogin != null) onRequestQqLogin(1) else app.showToast("登录弹窗不可用，请重启应用后重试", true)
+                            }
                         }
                         if (qqStatus.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))

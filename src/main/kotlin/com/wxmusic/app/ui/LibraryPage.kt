@@ -86,7 +86,6 @@ fun LibraryPage(app: WxApp, bottomContentPadding: PaddingValues, onGoSearch: () 
     var tab by remember { mutableIntStateOf(0) }
     var pendingDeleteRecord by remember { mutableStateOf<Song?>(null) }
     var pendingRecentAll by remember { mutableStateOf(false) }
-    var showAllRecent by remember { mutableStateOf(false) }
     var pendingDeleteLocal by remember { mutableStateOf<Song?>(null) }
     val activeCount = tasks.count { it.active || it.paused }
     val playlists by app.store.playlists.collectAsState()

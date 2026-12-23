@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.wxmusic.desktop"
-version = "0.2.0"
+version = "0.2.1"
 
 dependencies {
     // Compose Multiplatform Desktop（与 Android 版 Compose 1.7 / Kotlin 2.0.21 对齐）
@@ -52,6 +52,9 @@ tasks.register("runApp", JavaExec) {
     // 可选调试参数：-Ptab=2 启动到设置页；-Pdemo=1/2 自动播放本地文件（2 同时展开全屏播放页）
     if (project.hasProperty("tab")) jvmArgs += "-Dwxmusic.debug.tab=" + project.property("tab")
     if (project.hasProperty("demo")) jvmArgs += "-Dwxmusic.debug.demo=" + project.property("demo")
+    if (project.hasProperty("qqLogin")) jvmArgs += "-Dwxmusic.debug.qqLogin=" + project.property("qqLogin")
+    if (project.hasProperty("skipIntro")) jvmArgs += "-Dwxmusic.debug.skipIntro=1"
+    if (project.hasProperty("debugUi")) jvmArgs += "-Dwxmusic.debug.uiAction=" + project.property("debugUi")
     // 开发调试时音频下载目录放到数据目录下（不污染用户「音乐」文件夹）
     systemProperty "wxmusic.musicDir", file("$home/music").absolutePath
 }
@@ -123,4 +126,15 @@ tasks.named("jar") {
             return !iconNames.contains(name)
         }
     }
+}
+
+// QQ 登录（粘贴 Cookie）离线验证
+tasks.register("qqCookieTest", JavaExec) {
+    group = "verification"
+    description = "QQ 账号 Cookie 导入/导出/加密落盘与错误文案"
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.wxmusic.desktop.QqCookieTest"
+    workingDir = projectDir
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m"]
 }

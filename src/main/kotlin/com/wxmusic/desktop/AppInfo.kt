@@ -6,9 +6,9 @@ import java.awt.datatransfer.StringSelection
 
 /** 桌面端版本与标识 */
 object AppInfo {
-    const val VERSION = "0.2.0"
+    const val VERSION = "0.2.1"
     const val APP_ID = "com.wxmusic.desktop"
-    const val VERSION_CODE = 2
+    const val VERSION_CODE = 3
 }
 
 /** 系统剪贴板读写（AWT） */

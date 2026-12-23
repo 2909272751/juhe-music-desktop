@@ -83,6 +83,36 @@ fun QqLoginDialog(app: WxApp, onDismiss: () -> Unit, onLoggedIn: () -> Unit, ini
     val scope = rememberCoroutineScope()
     var pollJob by remember { mutableStateOf<Job?>(null) }
 
+    // 自动化验证钩子：-Dwxmusic.debug.uiAction=cookie|paste|validate（仅开发调试使用，不写任何文件）
+    LaunchedEffect(Unit) {
+        when (System.getProperty("wxmusic.debug.uiAction")) {
+            "cookie" -> mode = 1
+            "paste" -> { mode = 1; kotlinx.coroutines.delay(400); cookieText = readClipboardText().trim(); System.err.println("[uiAction] pasted ${cookieText.length} chars") }
+            "validate" -> {
+                mode = 1
+                kotlinx.coroutines.delay(400)
+                cookieText = readClipboardText().trim()
+                kotlinx.coroutines.delay(300)
+                val err = app.qqAccount.importCookie(cookieText)
+                if (err != null) { cookieError = err; System.err.println("[uiAction] cookie error: $err") }
+                else {
+                    // 与「保存并验证登录」按钮完全相同的分支
+                    verifying = true
+                    val ok = app.qqAccount.verifyAndEnrich()
+                    verifying = false
+                    if (ok) {
+                        onLoggedIn()
+                    } else {
+                        val st = app.qqAccount.status.value
+                        cookieError = if (st.isNotBlank()) "$st（Cookie 可能已过期，请重新从浏览器复制）" else "验证失败：Cookie 无效或已过期，请重新获取"
+                        app.qqAccount.logout()
+                    }
+                    System.err.println("[uiAction] verify ok=$ok status=${app.qqAccount.status.value} loggedIn=${app.qqAccount.isLoggedIn} error=${cookieError.orEmpty()}")
+                }
+            }
+        }
+    }
+
     // 扫码会话：拉二维码 → 轮询
     LaunchedEffect(mode, qrType, refreshTick) {
         pollJob?.cancel()

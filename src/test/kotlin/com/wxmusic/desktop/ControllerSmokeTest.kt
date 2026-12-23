@@ -77,8 +77,10 @@ object ControllerSmokeTest {
         while (pb.current.value?.title != nextExpected.title && waited < 6000) { delay(100); waited += 100 }
         var playWait = 0
         while (!pb.isPlaying.value && playWait < 3000) { delay(100); playWait += 100 }
-        println("after next: current=${pb.current.value?.title} expected=${nextExpected.title} playing=${pb.isPlaying.value} index=${pb.index.value} waited=${waited}ms/+${playWait}ms")
-        expect("下一首切到队列下一首并播放", pb.current.value?.title == nextExpected.title && pb.isPlaying.value)
+        val curAfterNext = pb.current.value?.title
+        val playingAfterNext = pb.isPlaying.value
+        println("after next: current=$curAfterNext expected=${nextExpected.title} playing=$playingAfterNext index=${pb.index.value} waited=${waited}ms/+${playWait}ms")
+        expect("下一首切到队列下一首并播放", curAfterNext == nextExpected.title && playingAfterNext)
         val second = nextExpected
 
         // 播放模式循环
