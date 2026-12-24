@@ -57,7 +57,7 @@ class TrayManager(
                     if (app.playback.isPlaying.value) app.playback.pause() else app.playback.play()
                 }
                 val prev = MenuItem("上一首")
-                prev.addActionListener { app.playback.previous() }
+                prev.addActionListener { app.playback.previous(restartIfLong = false) }
                 val next = MenuItem("下一首")
                 next.addActionListener { app.playback.next() }
                 val exit = MenuItem("退出聚合音乐")

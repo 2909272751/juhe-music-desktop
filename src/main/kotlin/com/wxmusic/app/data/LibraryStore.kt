@@ -42,13 +42,17 @@ class LibraryStore {
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
     private val localMeta = HashMap<String, Song>()   // 文件名(不含扩展名) -> 元数据
+    private var migrated: Boolean = false
 
     @kotlinx.serialization.Serializable
     private data class Persisted(
+        /** v0.3.0（对齐 Android v2.2.18）：旧「入库记录」字段仅用于一次性迁移到「我的歌单」；迁移后清空不再写 */
         val records: List<Song> = emptyList(),
         val playlists: List<LocalPlaylist> = emptyList(),
         val localMeta: List<Song> = emptyList(),
-        val searchHistory: List<String> = emptyList()
+        val searchHistory: List<String> = emptyList(),
+        /** 「入库记录 → 我的歌单」迁移标记（幂等） */
+        val migratedMyPlaylistV1: Boolean = false
     )
 
     init {
@@ -60,53 +64,114 @@ class LibraryStore {
             _playlists.value = p.playlists
             for (s in p.localMeta) localMeta[fileBase(s.localPath)] = s
             _searchHistory.value = p.searchHistory
+            migrated = p.migratedMyPlaylistV1
+        }
+        migrateRecordsIntoMyPlaylist()
+    }
+
+    /** v2.2.18：「入库记录」并入「我的歌单」（幂等：按 key 去重，重复启动不重复加歌）；迁移后旧 records 清空 */
+    private fun migrateRecordsIntoMyPlaylist() {
+        if (!migrated) {
+            val migratedList = com.wxmusic.app.core.MyPlaylist.migrateRecords(_records.value, _playlists.value)
+            _playlists.value = migratedList
+            migrated = true
+            _records.value = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }?.songs.orEmpty()
+            saveAll()
+        } else {
+            val ensured = com.wxmusic.app.core.MyPlaylist.ensure(_playlists.value)
+            if (ensured != _playlists.value) {
+                _playlists.value = ensured
+                _records.value = ensured.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }?.songs.orEmpty()
+                saveAll()
+            }
         }
     }
 
     private fun saveAll() {
         runCatching {
-            val data = Persisted(_records.value, _playlists.value, synchronized(localMeta) { localMeta.values.toList() }, _searchHistory.value)
+            // v2.2.18：records 与「我的歌单」保持一致（records 字段不再单独持久化，留空）
+            _records.value = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }?.songs.orEmpty()
+            val data = Persisted(records = emptyList(), playlists = _playlists.value, localMeta = synchronized(localMeta) { localMeta.values.toList() }, searchHistory = _searchHistory.value, migratedMyPlaylistV1 = migrated)
             val tmp = File(libFile.parentFile, libFile.name + ".tmp")
             tmp.writeText(json.encodeToString(Persisted.serializer(), data))
             if (!tmp.renameTo(libFile)) { libFile.writeText(tmp.readText()); tmp.delete() }
         }
     }
 
-    // ------------------------------------------------------------- records
+    // ------------------------------------------------------------- records（v2.2.18 起是「我的歌单」的薄封装）
 
+    /** 收藏 = 加入「我的歌单」（只保存歌曲信息，不下载文件、不调用 API、0 积分） */
     @Synchronized
     fun addRecord(song: Song): Song {
         val rec = song.copy(recordedAt = System.currentTimeMillis(), localUri = "", localPath = "", localSize = 0L, localQuality = "")
-        val cur = _records.value.toMutableList()
-        cur.removeAll { it.source == rec.source && it.id == rec.id }
-        cur.add(0, rec)
-        _records.value = cur
+        val mine = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }
+            ?: com.wxmusic.app.core.LocalPlaylist(id = com.wxmusic.app.core.MyPlaylist.ID, name = com.wxmusic.app.core.MyPlaylist.NAME, createdAt = System.currentTimeMillis())
+        val rest = mine.songs.filter { !(it.source == rec.source && it.id == rec.id) }
+        val updated = mine.copy(songs = listOf(rec) + rest, updatedAt = System.currentTimeMillis())
+        _playlists.value = listOf(updated) + _playlists.value.filter { it.id != com.wxmusic.app.core.MyPlaylist.ID }
         saveAll()
         return rec
     }
 
     @Synchronized
     fun removeRecord(source: String, id: String) {
-        val cur = _records.value.toMutableList()
-        if (cur.removeAll { it.source == source && it.id == id }) { _records.value = cur; saveAll() }
+        val mine = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID } ?: return
+        val rest = mine.songs.filter { !(it.source == source && it.id == id) }
+        if (rest.size == mine.songs.size) return
+        _playlists.value = _playlists.value.map {
+            if (it.id == com.wxmusic.app.core.MyPlaylist.ID) it.copy(songs = rest, updatedAt = System.currentTimeMillis()) else it
+        }
+        saveAll()
     }
 
-    fun isRecorded(source: String, id: String): Boolean = _records.value.any { it.source == source && it.id == id }
-    fun findRecord(source: String, id: String): Song? = _records.value.firstOrNull { it.source == source && it.id == id }
+    fun isRecorded(source: String, id: String): Boolean = myPlaylist()?.songs?.any { it.source == source && it.id == id } == true
+    fun findRecord(source: String, id: String): Song? = myPlaylist()?.songs?.firstOrNull { it.source == source && it.id == id }
+
+    /** 「我的歌单」（系统歌单，恒置顶） */
+    fun myPlaylist(): LocalPlaylist? = _playlists.value.firstOrNull { it.id == com.wxmusic.app.core.MyPlaylist.ID }
+
+    /** v2.2.18：全部本地歌单里的歌（先去重，按歌单顺序）——搜索「歌单命中 0 积分」用 */
+    fun allPlaylistSongs(): List<Song> {
+        val seen = HashSet<String>()
+        val out = ArrayList<Song>()
+        for (pl in _playlists.value) for (s in pl.songs) if (seen.add(s.key)) out.add(s)
+        return out
+    }
+
+    /** v2.2.18：整张外部歌单加入本地歌单（使用外部原名，同名复用并按 key 去重）。返回 (歌单名, 实际新增数) */
+    @Synchronized
+    fun addToPlaylistNamed(name: String, songs: List<Song>): Pair<String, Int> {
+        val clean = songs.filter { !it.isLocal || it.localUri.isNotBlank() }.map { it.copy(queueTag = "") }
+        val id = "pl_" + System.currentTimeMillis().toString(36) + (100..999).random()
+        val (pl, created) = com.wxmusic.app.core.MyPlaylist.byNameOrCreate(name, _playlists.value, id)
+        if (clean.isEmpty()) {
+            if (created) { _playlists.value = _playlists.value + pl; saveAll() }
+            return pl.name to 0
+        }
+        val keys = pl.songs.map { it.key }.toHashSet()
+        val fresh = clean.filter { keys.add(it.key) }
+        val updated = pl.copy(songs = pl.songs + fresh, updatedAt = System.currentTimeMillis())
+        _playlists.value = if (created) _playlists.value + updated
+            else _playlists.value.map { if (it.id == pl.id) updated else it }
+        saveAll()
+        return pl.name to fresh.size
+    }
 
     // ------------------------------------------------------------- playlists / search history
 
     @Synchronized
     fun createPlaylist(name: String): LocalPlaylist {
-        val n = name.trim().ifBlank { "我的歌单" }.take(30)
+        val n = name.trim().ifBlank { "新歌单" }.take(30)
         val pl = LocalPlaylist(id = "pl_" + System.currentTimeMillis().toString(36), name = n, createdAt = System.currentTimeMillis())
-        _playlists.value = _playlists.value + pl
+        // v2.2.18：「我的歌单」始终置顶
+        _playlists.value = com.wxmusic.app.core.MyPlaylist.ensure(_playlists.value) + pl
         saveAll()
         return pl
     }
 
     @Synchronized
     fun renamePlaylist(id: String, name: String) {
+        if (!com.wxmusic.app.core.MyPlaylist.canModify(id)) return   // 「我的歌单」不可重命名
         val n = name.trim().take(30).ifBlank { return }
         _playlists.value = _playlists.value.map { if (it.id == id) it.copy(name = n) else it }
         saveAll()
@@ -114,6 +179,7 @@ class LibraryStore {
 
     @Synchronized
     fun deletePlaylist(id: String) {
+        if (!com.wxmusic.app.core.MyPlaylist.canModify(id)) return   // 「我的歌单」不可删除
         _playlists.value = _playlists.value.filter { it.id != id }
         saveAll()
     }
@@ -137,8 +203,36 @@ class LibraryStore {
 
     @Synchronized
     fun removeFromPlaylist(id: String, songKey: String) {
-        _playlists.value = _playlists.value.map { pl -> if (pl.id == id) pl.copy(songs = pl.songs.filter { it.key != songKey }, updatedAt = System.currentTimeMillis()) else pl }
+        removeFromPlaylist(id, listOf(songKey))
+    }
+
+    /** v2.2.18：批量从歌单移除（不存在的 key 容错）；返回实际移除数量（一次写盘） */
+    @Synchronized
+    fun removeFromPlaylist(id: String, songKeys: List<String>): Int {
+        if (songKeys.isEmpty()) return 0
+        var removed = 0
+        _playlists.value = _playlists.value.map { pl ->
+            if (pl.id != id) pl else {
+                val (rest, n) = com.wxmusic.app.core.MyPlaylist.removeKeys(pl.songs, songKeys)
+                removed = n
+                if (n == 0) pl else pl.copy(songs = rest, updatedAt = System.currentTimeMillis())
+            }
+        }
+        if (removed > 0) saveAll()
+        return removed
+    }
+
+    /**
+     * v2.2.20：合并歌单（去重追加后删除源歌单；「我的歌单」不可作为源被删除）。
+     * @return (实际新增数（-1 = 源是系统歌单，拒绝）, 目标合并后总数)
+     */
+    @Synchronized
+    fun mergePlaylist(sourceId: String, targetId: String): Pair<Int, Int> {
+        val (out, res) = com.wxmusic.app.core.MyPlaylist.merge(sourceId, targetId, _playlists.value)
+        if (res.added < 0) return -1 to 0
+        _playlists.value = com.wxmusic.app.core.MyPlaylist.ensure(out)
         saveAll()
+        return res.added to res.total
     }
 
     fun playlist(id: String): LocalPlaylist? = _playlists.value.firstOrNull { it.id == id }

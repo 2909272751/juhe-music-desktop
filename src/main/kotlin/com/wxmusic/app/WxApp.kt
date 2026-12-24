@@ -40,7 +40,14 @@ class WxApp {
     val repo: SearchRepository by lazy {
         SearchRepository(api, AppPaths.cacheDir, ledger, qqClient, qqAccount).also { it.qqAccountRef = qqAccount }
     }
-    val recommender: RecommendRepository by lazy { RecommendRepository(api, ledger, store) }
+    val recommender: RecommendRepository by lazy {
+        // v2.2.11：推荐/智能续播跟随设置的默认音源；默认 qq_acct 时用 QQ 账号搜索（0 积分）
+        RecommendRepository(
+            api, ledger, store,
+            defaultSourceProvider = { settings.state.value.defaultSource },
+            qqSearch = { kw -> repo.searchQq(kw, 1) }
+        )
+    }
     val history: HistoryStore by lazy { HistoryStore() }
     val discover: DiscoverRepository by lazy { DiscoverRepository(api, ledger, qqClient, qqAccount) }
     /** 搜索/曲库共用的详情页导航（专辑/歌单/榜单/歌手/本地歌单详情覆盖层） */
@@ -102,16 +109,16 @@ class WxApp {
     fun clearToast(id: Long) { if (_toast.value?.id == id) _toast.value = null }
     fun setOnline(v: Boolean) { _online.value = v }
 
-    /** 入库（0 积分）：只保存歌曲信息；已入库则移除。返回操作后是否处于已入库状态 */
+    /** v2.2.18：收藏 = 加入/移出「我的歌单」（0 积分）。返回操作后是否已收藏 */
     fun toggleRecord(song: Song): Boolean {
         if (song.isLocal) return false
         return if (store.isRecorded(song.source, song.id)) {
             store.removeRecord(song.source, song.id)
-            showToast("已从入库记录移除")
+            showToast("已从我的歌单移除")
             false
         } else {
             store.addRecord(song)
-            showToast("已入库（只记录不下载，之后搜索优先命中、0 积分）")
+            showToast("已加入我的歌单（0 积分，之后搜索优先命中）")
             true
         }
     }

@@ -206,7 +206,7 @@ private fun AppRoot(app: WxApp) {
     val activeCount by remember { androidx.compose.runtime.derivedStateOf { app.downloads.tasks.value.count { it.active || it.paused } } }
     val pickerSongs by app.playlistPicker.collectAsState()
 
-    LaunchedEffect(openNowPlaying) { if (openNowPlaying) npMounted = true }
+    LaunchedEffect(openNowPlaying) { if (openNowPlaying) { npMounted = true; app.playback.onNowPlayingOpened() } }
     // 开发调试：-Dwxmusic.debug.demo=1 自动扫描本地文件并播放第一首；=2 再展开全屏播放页（仅本地文件，不联网）
     LaunchedEffect(Unit) {
         val demo = System.getProperty("wxmusic.debug.demo")?.toIntOrNull() ?: 0
@@ -220,6 +220,22 @@ private fun AppRoot(app: WxApp) {
         }
     }
     LaunchedEffect(settings.apiKey) { app.api.apiKey = settings.apiKey.trim() }
+    // 开发调试（仅本地验证用，不写用户设置）：-Dwxmusic.debug.openPlaylist=pl_my 启动后直接打歌单详情；-Dwxmusic.debug.favorite=1 收藏第一首本地文件
+    LaunchedEffect(Unit) {
+        val fav = System.getProperty("wxmusic.debug.favorite")?.toIntOrNull() ?: 0
+        if (fav > 0) {
+            // 用非本地样品 Song 收藏进「我的歌单」（本地文件不能收藏，与 Android 一致）；仅本地验证用，不联网
+            val samples = (1..fav).map { i -> com.wxmusic.app.core.Song(source = com.wxmusic.app.core.Src.KUWO, id = "v030-demo-$i", title = "测试歌曲$i", artist = "测试歌手", album = "测试专辑", duration = 200) }
+            for (s in samples) if (!app.store.isRecorded(s.source, s.id)) app.store.addRecord(s)
+            System.getProperty("wxmusic.debug.unfavoriteAfter")?.toLongOrNull()?.let { ms ->
+                scope.launch { kotlinx.coroutines.delay(ms); samples.forEach { app.store.removeRecord(it.source, it.id) }; System.err.println("[debug] unfavorited ${samples.size}") }
+            }
+        }
+        System.getProperty("wxmusic.debug.openPlaylist")?.takeIf { it.isNotBlank() }?.let { pid ->
+            val pl = app.store.playlist(pid)
+            if (pl != null) dnav.open(com.wxmusic.app.ui.DetailTarget(com.wxmusic.app.core.DetailKind.SHEET, com.wxmusic.app.core.CollectionCard(id = pl.id, title = pl.name, artist = "", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
+        }
+    }
     // 调试/自动化验证：-Dwxmusic.debug.skipIntro=1 跳过首次使用提示框（只读本次运行，不写设置）
     val skipIntro = remember { System.getProperty("wxmusic.debug.skipIntro") == "1" }
 
@@ -244,7 +260,7 @@ private fun AppRoot(app: WxApp) {
                 Box(Modifier.width(contentW).fillMaxHeight()) {
                     when (tab) {
                         0 -> SearchPage(
-                            app = app, ctrl = ctrl, onNavigateSettings = { tab = 2 }, onNavigateLibrary = { tab = 1 },
+                            app = app, ctrl = ctrl, onNavigateSettings = { tab = 2 },
                             bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onRequestQqLogin = { qqLoginMode = 0 }
                         )
                         1 -> LibraryPage(app = app, bottomContentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), onGoSearch = { tab = 0 })
@@ -326,7 +342,7 @@ private fun AppRoot(app: WxApp) {
         if (showPointsIntro && !skipIntro) {
             ConfirmDialog(
                 title = "聚合音乐",
-                message = "在线搜索与解析会消耗万象数据 API 的积分（入库、命中入库记录、本地文件、QQ音乐账号音源为 0 积分）。",
+                message = "在线搜索与解析会消耗万象数据 API 的积分（我的歌单、本地文件、QQ音乐账号音源为 0 积分）。",
                 confirmText = "我知道了", danger = false, dontShowAgain = true,
                 onConfirm = { app.settings.markPointsTipShown(); showPointsIntro = false },
                 onDismiss = { app.settings.markPointsTipShown(); showPointsIntro = false }
@@ -342,7 +358,7 @@ private fun AppRoot(app: WxApp) {
             }
             ConfirmDialog(
                 title = "即将消耗积分在线搜索",
-                message = "${def?.label ?: "自动"} · $pts · 先匹配入库记录（命中 0 积分）",
+                message = "${def?.label ?: "自动"} · $pts · 先匹配我的歌单（命中 0 积分）",
                 confirmText = "继续搜索", danger = false, dontShowAgain = true,
                 onConfirm = {
                     onlineTipShown = true

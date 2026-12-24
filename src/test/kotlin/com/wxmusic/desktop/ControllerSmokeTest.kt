@@ -123,6 +123,25 @@ object ControllerSmokeTest {
         while ((pb.current.value?.title != prevExpected.title || !pb.isPlaying.value) && waited < 6000) { delay(100); waited += 100 }
         expect("上一首回到队列上一首", pb.current.value?.title == prevExpected.title, "cur=${pb.current.value?.title} exp=${prevExpected.title}")
 
+        // v2.2.25（对齐 Android）：随机播放把队列调到末尾 → 下一首切到新歌（不是重播当前曲）
+        pb.setPlayMode(PlayMode.SHUFFLE)
+        // 直接构造随机序：当前在末尾
+        val q = pb.queue.value
+        val curIdx = pb.index.value
+        val orderField = pb.javaClass.getDeclaredField("_shuffleOrder").apply { isAccessible = true }
+        val cursorField = pb.javaClass.getDeclaredField("_shuffleCursor").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val orderFlow = orderField.get(pb) as kotlinx.coroutines.flow.MutableStateFlow<List<Int>>
+        @Suppress("UNCHECKED_CAST")
+        val cursorFlow = cursorField.get(pb) as kotlinx.coroutines.flow.MutableStateFlow<Int>
+        orderFlow.value = listOf(1, 2, 0) // 当前在末尾
+        cursorFlow.value = 2
+        print("shuffle-tail: curIdx=$curIdx order=${orderFlow.value} cursor=${cursorFlow.value} -> ")
+        val okNext = pb.next()
+        println("next()=$okNext newIdx=${pb.index.value} cur=${pb.current.value?.title}")
+        expect("随机末尾下一首开新一轮(不重播)", okNext && pb.current.value?.key != q[curIdx].key && pb.index.value != curIdx)
+        pb.setPlayMode(PlayMode.ORDER)
+
         // 停止
         pb.stop()
         delay(400)

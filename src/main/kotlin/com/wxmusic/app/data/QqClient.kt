@@ -157,7 +157,16 @@ class QqClient(
     }
 
     /** 主接口：music.search.SearchCgiService / DoSearchForQQMusicDesktop（需登录 Cookie；v2.2.2 起先签名 musics.fcg 再回退 musicu.fcg） */
-    private suspend fun desktopSearch(keyword: String, page: Int, cred: QqCredential): JsonObject {
+    private suspend fun desktopSearch(keyword: String, page: Int, cred: QqCredential): JsonObject =
+        searchTyped(keyword, page, 0, cred)
+
+    /**
+     * v2.2.17：分段搜索（官方 desktop 接口）
+     * search_type = 0 单曲 / 1 歌手 / 2 专辑 / 3 歌单（songlist）。
+     * 之前误以为「QQ 已关闭歌单关键词搜索」而只扫歌单广场前 60 条做本地匹配，导致「粤语金曲/刘德华/周杰伦」等几乎什么都搜不到；
+     * 实测该接口在登录态下 songlist/album/singer 都正常返回（匿名 uin=0 返回空列表）。
+     */
+    private suspend fun searchTyped(keyword: String, page: Int, type: Int, cred: QqCredential, pageSize: Int = 20): JsonObject {
         val uin = cred.musicid.takeIf { it.isNotBlank() } ?: "0"
         val payload = buildJsonObject {
             put("comm", buildJsonObject {
@@ -167,14 +176,29 @@ class QqClient(
                 put("module", "music.search.SearchCgiService")
                 put("method", "DoSearchForQQMusicDesktop")
                 put("param", buildJsonObject {
-                    put("num_per_page", "20")
+                    put("num_per_page", pageSize.toString())
                     put("page_num", page)
                     put("query", keyword)
-                    put("search_type", 0)
+                    put("search_type", type)
                 })
             }
         }
         return postWithFallback(payload, cookie = cred.cookieHeader())
+    }
+
+    /** 歌单关键词搜索（登录态；返回 desktop 原始 root，交给 QqDiscoverCodec.sheetsFromSearch 解析） */
+    suspend fun searchSheets(keyword: String, page: Int, cred: QqCredential): JsonObject = withContext(Dispatchers.IO) {
+        searchTyped(keyword, page, 3, cred, pageSize = 30)
+    }
+
+    /** 专辑关键词搜索（登录态） */
+    suspend fun searchAlbums(keyword: String, page: Int, cred: QqCredential): JsonObject = withContext(Dispatchers.IO) {
+        searchTyped(keyword, page, 2, cred, pageSize = 30)
+    }
+
+    /** 歌手关键词搜索（登录态） */
+    suspend fun searchSingers(keyword: String, page: Int, cred: QqCredential): JsonObject = withContext(Dispatchers.IO) {
+        searchTyped(keyword, page, 1, cred, pageSize = 30)
     }
 
     private fun clientSearchUrl(keyword: String, page: Int): String =

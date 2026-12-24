@@ -34,13 +34,15 @@ object PlaybackNav {
         if (queueSize <= 0 || index !in 0 until queueSize) return false
         // v2.2.3：单曲队列也允许「下一首」（重播当前曲），避免系统媒体卡把按钮置灰；真正补歌由智能续播决定
         if (queueSize == 1) return true
-        return if (shuffle) shuffleOrderSize == queueSize && shuffleCursor + 1 < shuffleOrderSize else true
+        // v2.2.25：SHUFFLE 到末尾会自动开新一轮（ShuffleNav），不再在末尾置灰
+        return true
     }
 
     /** 能否「上一首」 */
     fun canPrevious(queueSize: Int, index: Int, shuffle: Boolean, shuffleOrderSize: Int, shuffleCursor: Int): Boolean {
         if (queueSize <= 0 || index !in 0 until queueSize) return false
         if (queueSize == 1) return true
-        return if (shuffle) shuffleOrderSize == queueSize && shuffleCursor > 0 else true
+        // v2.2.25：与 nextIndex 对齐 —— SHUFFLE 下只要 size > 1 就允许（游标在开头时重播当前曲）
+        return true
     }
 }

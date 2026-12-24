@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.wxmusic.desktop"
-version = "0.2.1"
+version = "0.3.0"
 
 dependencies {
     // Compose Multiplatform Desktop（与 Android 版 Compose 1.7 / Kotlin 2.0.21 对齐）
@@ -22,6 +22,9 @@ dependencies {
 
     // 音频播放：VLCJ（libvlc 绑定），运行时使用 runtime/vlc-3.0.21 便携版
     implementation "uk.co.caprica:vlcj:4.8.3"
+
+    // 纯逻辑单测（与 Android 工程同一套 JUnit 4）
+    testImplementation "junit:junit:4.13.2"
 }
 
 kotlin {
@@ -135,6 +138,18 @@ tasks.register("qqCookieTest", JavaExec) {
     dependsOn tasks.named("testClasses")
     classpath = sourceSets.test.runtimeClasspath
     mainClass = "com.wxmusic.desktop.QqCookieTest"
+    workingDir = projectDir
+    jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m"]
+}
+
+// 纯逻辑单测（JUnit4 直接由 JUnitCore 运行；Gradle 自带 test worker 在中文路径下会找不到 GradleWorkerMain）
+tasks.register("logicTest", JavaExec) {
+    group = "verification"
+    description = "纯逻辑单测（MyPlaylist / ShuffleNav / PlaybackNav / CacheFreshness / QQ 分段解析）"
+    dependsOn tasks.named("testClasses")
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "org.junit.runner.JUnitCore"
+    args = ["com.wxmusic.app.CoreLogicTest"]
     workingDir = projectDir
     jvmArgs = ["-Dfile.encoding=UTF-8", "-Xmx512m"]
 }

@@ -111,17 +111,24 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
      *   并据此校正实际音质（咪咕声称 SQ 的假档、网易云 hires=flac、酷狗 master 回退 mp3、汽水 m4a 等）；探测失败时不改写声称的音质
      * - 结果附带 requestedQuality / note（降级原因提示）
      */
-    suspend fun resolve(source: String, id: String, preferredQuality: String, availableQualities: List<String> = emptyList(), kuwoLinks: KuwoLinkCache? = null): ResolvedUrl = withContext(Dispatchers.IO) {
+    suspend fun resolve(source: String, id: String, preferredQuality: String, availableQualities: List<String> = emptyList(), kuwoLinks: KuwoLinkCache? = null, force: Boolean = false, ekeyMaxAgeMs: Long = 200_000L): ResolvedUrl = withContext(Dispatchers.IO) {
         var lastErr: ApiException? = null
         val requested = preferredQuality.lowercase()
         val chain = planChain(source, preferredQuality, availableQualities)
         var encryptFallbackNote: String? = null
+        var rawFallback: String = ""
         val isKuwo = source == com.wxmusic.app.core.Src.KUWO
         for (q in chain) {
             try {
                 if (isKuwo && (q == Quality.MASTER || q == "atmos" || q == "atmos_plus")) {
                     // 酷我 臻品母带 / 全景声：旧接口（免费、直连）返回加密 url + ekey；CDN 必须用旧接口返回的地址
-                    val res = kuwoLinks?.request(id, q)
+                    // v2.2.14：force 时强制重取 ekey 并清熔断；否则 ekey 最长复用 ekeyMaxAgeMs（酷我 20 分钟）
+                    var res = kuwoLinks?.request(id, q, force = force, maxAgeMs = ekeyMaxAgeMs)
+                    // 上游返回「会员到期/没会员」类文案（多为链接/ekey 过期）→ 已失效缓存 + 重置熔断 + 强制重试一次
+                    if (res != null && res.link == null && (com.wxmusic.app.core.CacheFreshness.isVipExpiredMessage(res.reason) || res.fail == KuwoFail.ERROR)) {
+
+                        res = kuwoLinks?.request(id, q, force = true, maxAgeMs = ekeyMaxAgeMs)
+                    }
                     val link = res?.link
                     if (link != null) {
                         val size = probeSize(link.url)
@@ -133,13 +140,16 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
                         )
                     }
                     // 失败：记录明确原因（地区限制 / 未取到密钥），降级继续走明文 FLAC
+                    rawFallback = res?.reason.orEmpty()
                     encryptFallbackNote = res?.reason?.takeIf { it.isNotBlank() } ?: "未取到${if (q == Quality.MASTER) "母带" else "全景声"}解密密钥，已降级为 FLAC"
                     continue
                 }
                 val obj = getJson(source, listOf("action" to "musicSource", "id" to id, "quality" to q))
                 val sr: SourceResponse = ApiCodec.parseSource(obj, q)
                 if (sr.url.isBlank()) {
-                    lastErr = ApiException(null, sr.error.ifBlank { "该音质暂无可用地址" })
+                    // v2.2.14：上游「会员到期/无权限」类文案不透出，统一友好提示
+                    val em = sr.error.ifBlank { "该音质暂无可用地址" }
+                    lastErr = ApiException(null, if (com.wxmusic.app.core.CacheFreshness.isVipExpiredMessage(em)) com.wxmusic.app.core.CacheFreshness.friendlyExpiredMessage() else em)
                     continue
                 }
                 var quality = sr.quality.ifBlank { q }
@@ -180,6 +190,8 @@ class ApiClient(private val baseUrl: String = DEFAULT_BASE) {
                     quality = "128k"
                 }
                 val note = when {
+                    rawFallback.isNotBlank() && com.wxmusic.app.core.CacheFreshness.isVipExpiredMessage(rawFallback) ->
+                        com.wxmusic.app.core.CacheFreshness.friendlyExpiredMessage()
                     encryptFallbackNote != null -> encryptFallbackNote
                     quality != requested && QualityRole.isDowngrade(requested, quality) -> "当前来源不提供 ${Quality.badge(requested)}（或需会员），已自动降级为 ${Quality.badge(quality)}"
                     else -> ""

@@ -58,7 +58,7 @@ class SearchRepository(
 
     // ------------------------------------------------------------ URL cache
 
-    private data class CachedUrl(val r: ResolvedUrl, val expiry: Long)
+    private data class CachedUrl(val r: ResolvedUrl, val expiry: Long, val fetchedAt: Long = 0L)
     private val urlCache = object : LinkedHashMap<String, CachedUrl>(64, 0.75f, true) {}
     private val urlLock = Any()
     private val urlInFlight = ConcurrentHashMap<String, Deferred<ResolvedUrl>>()
@@ -67,8 +67,8 @@ class SearchRepository(
 
     private fun cacheKey(source: String, id: String, q: String) = "$source|$id|$q"
 
-    /** 查找新鲜缓存：偏好音质对应降级顺序里任一音质在 240 秒内解析过都可用 */
-    fun peekCachedUrl(source: String, id: String, preferred: String): ResolvedUrl? {
+    /** 查找新鲜缓存：偏好音质对应降级顺序里任一音质在 240 秒内解析过都可用；[maxAgeMs] 可放宽（如酷我 30 分钟） */
+    fun peekCachedUrl(source: String, id: String, preferred: String, maxAgeMs: Long = URL_TTL_MS): ResolvedUrl? {
         val now = System.currentTimeMillis()
         val song = songCache["$source|$id"]
         val head = if (song != null && source != Src.QQ_ACCT) QualityPlan.plan(preferred, song.qualities, source).firstOrNull() else null
@@ -79,6 +79,7 @@ class SearchRepository(
                 val k = cacheKey(source, id, q)
                 val c = urlCache[k] ?: continue
                 if (c.expiry <= now) { urlCache.remove(k); continue }
+                if (maxAgeMs > 0 && c.fetchedAt > 0 && now - c.fetchedAt > maxAgeMs) { urlCache.remove(k); continue }
                 // 只接受「实际解析到的档位 ≥ 用户选择的档位」的缓存：缓存里旧的 flac 地址不能当成 hires/母带的命中，
                 // 否则刚切到更高档位会直接拿回低档缓存（显示缓存命中但音质没变）。降级方向（偏好 flac 命中之前解析的 hires）允许。
                 if (QualityRole.isDowngrade(prefKey, c.r.quality.lowercase())) continue
@@ -90,7 +91,8 @@ class SearchRepository(
 
     private fun putCachedUrl(keyQuality: String, r: ResolvedUrl) {
         synchronized(urlLock) {
-            urlCache[keyQuality] = CachedUrl(r.copy(fromCache = false), System.currentTimeMillis() + URL_TTL_MS)
+            val now = System.currentTimeMillis()
+            urlCache[keyQuality] = CachedUrl(r.copy(fromCache = false), now + URL_TTL_MS, now)
             while (urlCache.size > URL_CACHE_MAX) {
                 val it = urlCache.entries.iterator()
                 if (it.hasNext()) { it.next(); it.remove() } else break
@@ -114,7 +116,8 @@ class SearchRepository(
      */
     suspend fun resolve(source: String, id: String, preferredQuality: String, force: Boolean = false): ResolvedUrl {
         if (!force) {
-            peekCachedUrl(source, id, preferredQuality)?.let { return it }
+            // v2.2.14：酷我 URL 最长复用 30 分钟（原 240s 太短导致频繁重解析；其他源维持 240s）
+            peekCachedUrl(source, id, preferredQuality, maxAgeMs = com.wxmusic.app.core.CacheFreshness.urlMaxAgeMs(source))?.let { return it }
         } else {
             invalidateUrl(source, id)
         }
@@ -130,7 +133,8 @@ class SearchRepository(
                         resolveQq(id, preferredQuality)
                     } else {
                         val avail = song?.qualities ?: emptyList()
-                        api.resolve(source, id, preferredQuality, avail, kuwo).also { r ->
+                        // v2.2.14：force=true 时酷我 ekey 也强制重取并清熔断；否则 ekey 最长复用 20 分钟
+                        api.resolve(source, id, preferredQuality, avail, kuwo, force = force, ekeyMaxAgeMs = com.wxmusic.app.core.CacheFreshness.ekeyMaxAgeMs(source)).also { r ->
                             // 命中母带/全景声：记下真实格式 QMC 便于下载文件名
                             if (r.encryption == "qmc") lastEncryptedNote = r.note
                         }

@@ -216,7 +216,7 @@ class MediaSessionBridge(
                     "Play" -> app.playback.play()
                     "Pause" -> app.playback.pause()
                     "Next" -> { val ok = app.playback.next(); System.err.println("[MediaSession] next()=$ok q=${app.playback.queue.value.size} idx=${app.playback.index.value}") }
-                    "Previous" -> { val ok = app.playback.previous(); System.err.println("[MediaSession] previous() q=${app.playback.queue.value.size} idx=${app.playback.index.value}") }
+                    "Previous" -> { app.playback.previous(restartIfLong = false); System.err.println("[MediaSession] previous(restartIfLong=false) q=${app.playback.queue.value.size} idx=${app.playback.index.value}") }
                     "Stop" -> app.playback.pause()
                 }
             }

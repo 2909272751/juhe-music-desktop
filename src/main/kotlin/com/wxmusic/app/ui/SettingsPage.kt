@@ -260,6 +260,8 @@ fun SettingsPage(
                             Unit
                             app.settings.update { it.copy(apiKey = keyInput.trim()) }
                             app.api.apiKey = keyInput.trim()
+                            // v2.2.12：换新 Key 后清除旧 Key 留下的「密钥错误」播放错误条
+                            app.playback.clearPlaybackError()
                             app.showToast("API Key 已保存")
                         }
                         GhostButton(if (verifying) "验证中…" else "验证 Key") {
@@ -405,7 +407,7 @@ fun SettingsPage(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("未登录", color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium)
-                                Text("可搜索、入库；播放需登录", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                Text("可搜索、收藏；播放需登录", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -681,7 +683,7 @@ fun SettingsPage(
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("入库 / 命中入库记录 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text("我的歌单 / 本地文件 / QQ账号音源：0 积分 · 统计已持久化", color = Palette.Good, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(10.dp))
                         GhostButton("手动清空积分统计", Modifier.fillMaxWidth(), color = Palette.Bad, borderColor = Palette.Bad.copy(alpha = 0.45f)) { askClearLedger = true }
@@ -862,7 +864,7 @@ fun SettingsPage(
         }
         ConfirmDialog(
             title = "清空$label？",
-            message = "不影响入库记录与已下载的本地文件。",
+            message = "不影响我的歌单与已下载的本地文件。",
             confirmText = "清空", danger = true,
             onConfirm = {
                 scope.launch {

@@ -14,6 +14,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -50,6 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,9 +72,9 @@ import com.wxmusic.app.data.DownloadStatus
 
 /**
  * 歌曲行（v1.4.0 收拢行操作）：
- * - 整行点击直接播放；右侧只保留 3 个 ≥48dp 触控按钮：☆ 收藏（入库，0 积分）/ ▶ 播放 / ⋯ 更多
+ * - 整行点击直接播放；右侧只保留 3 个 ≥48dp 触控按钮：♡ 收藏（加入我的歌单，0 积分）/ ▶ 播放 / ⋯ 更多
  * - 「更多」底部菜单：下载到手机（或 暂停/继续/重下）、加入歌单、下一首播放、切换音质
- * - 标题下：来源 / 音质角标（整组可点 → 音质弹层）/ 已入库 / 本地已下载 / 下载进度
+ * - 标题下：来源 / 音质角标（整组可点 → 音质弹层）/ 我的歌单 / 本地已下载 / 下载进度
  * - 摘要行（最高音质·大小·码率）点击展开逐档明细（等级·码率·大小）
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -78,10 +85,16 @@ fun SongRow(
     index: Int,
     recorded: Boolean,
     localMatch: Song?,
-    fromRecords: Boolean,
+    /** v2.2.18：已弃用（入库与歌单合并）；保留参数仅为兼容旧调用点 */
+    fromRecords: Boolean = false,
     playing: Boolean,
     playbackRunning: Boolean = true,
     modifier: Modifier = Modifier,
+    /** v2.2.18：歌单多选删除模式（长按歌曲行进入） */
+    selectMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
     onPlay: () -> Unit,
     onToggleRecord: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
@@ -104,13 +117,32 @@ fun SongRow(
         modifier = modifier
             .padding(horizontal = 12.dp)
             .fillMaxWidth()
-            .combinedPressable(scaleDown = 0.975f, onClick = onPlay)
+            .combinedPressable(
+                scaleDown = 0.975f,
+                onClick = {
+                    // v2.2.21：行点击统一触觉（多选模式由 onToggleSelect 自己触发）
+                    if (selectMode) onToggleSelect?.invoke() else {
+                        Unit
+                        onPlay()
+                    }
+                },
+                onLongClick = if (selectMode) null else onLongPress
+            )
             .clip(shape)
-            .background(bg)
-            .border(1.dp, lineColor, shape)
+            .background(if (selectMode && selected) Palette.Accent.copy(alpha = 0.14f) else bg)
+            .border(1.dp, if (selectMode && selected) Palette.Accent.copy(alpha = 0.6f) else lineColor, shape)
             .padding(start = 10.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selectMode) {
+                val c = if (selected) Palette.Accent else Palette.TextTertiary
+                Box(
+                    Modifier.size(30.dp).padding(end = 6.dp).clip(CircleShape)
+                        .background(if (selected) Palette.Accent else Color.Transparent)
+                        .border(1.5.dp, c, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) { if (selected) Icon(Icons.Rounded.Check, "已选中", tint = Palette.Ink, modifier = Modifier.size(17.dp)) }
+            }
             Box(contentAlignment = Alignment.Center) {
                 CoverImage(song, Modifier.size(60.dp), RoundedCornerShape(14.dp))
                 if (playing) {
@@ -164,7 +196,7 @@ fun SongRow(
                                 Text((if (songPref != null) "首选 " else "切换·") + Quality.badge(shown) + " ▾", color = Palette.Accent2, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
-                        if (recorded) Tag("已入库", Palette.Good)
+                        if (recorded) Tag("我的歌单", Palette.Bad.copy(alpha = 0.9f))
                         if (localMatch != null) Tag("本地已下载", Palette.Accent2)
                         if (dlTask != null) {
                             when (dlTask.status) {
@@ -191,18 +223,18 @@ fun SongRow(
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
-                            Modifier.size(34.dp).clip(CircleShape).background(if (recorded) Palette.Good.copy(alpha = 0.16f) else Color.Transparent).border(1.dp, if (recorded) Palette.Good.copy(alpha = 0.5f) else Palette.LineStrong, CircleShape),
+                            Modifier.size(34.dp).clip(CircleShape).background(if (recorded) Palette.Bad.copy(alpha = 0.16f) else Color.Transparent).border(1.dp, if (recorded) Palette.Bad.copy(alpha = 0.5f) else Palette.LineStrong, CircleShape),
                             contentAlignment = Alignment.Center
-                        ) { Icon(Icons.Rounded.Star, if (recorded) "已入库（点击移除）" else "入库（0 积分）", tint = if (recorded) Palette.Good else Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+                        ) { Icon(if (recorded) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (recorded) "已在「我的歌单」（点击移出）" else "收藏到「我的歌单」（0 积分）", tint = if (recorded) Palette.Bad else Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
                     }
                 } else if (onRemove != null) {
-                    // 入库记录页：星标为实心，点击走「移除确认」
+                    // 歌单内条目（我的歌单/本地歌单）：实心心形，点击走「移除确认」
                     Box(
                         modifier = Modifier.size(touch).pressScale(0.86f, true) { onRemove() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Good.copy(alpha = 0.16f)).border(1.dp, Palette.Good.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Star, "移除入库记录", tint = Palette.Good, modifier = Modifier.size(17.dp))
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Bad.copy(alpha = 0.16f)).border(1.dp, Palette.Bad.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Favorite, "从歌单移除", tint = Palette.Bad, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
@@ -323,7 +355,7 @@ private fun SongQualityDetail(app: WxApp, song: Song, fromRecords: Boolean, modi
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Eyebrow("AUDIO SPEC", Palette.Accent2, Modifier.weight(1f))
-            Text(if (fromRecords) "入库快照 · 不耗积分" else "搜索快照 · 不耗积分", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            Text(if (fromRecords) "歌单快照 · 不耗积分" else "搜索快照 · 不耗积分", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
         }
         val losslessCount = realInfos.count { Quality.isLossless(it.key) }
         val losslessSize = realInfos.filter { Quality.isLossless(it.key) }.maxOfOrNull { it.size } ?: 0L
@@ -404,7 +436,7 @@ fun PlayingBars(color: Color = Palette.Accent2, playing: Boolean = true, modifie
 }
 
 /** 整行点击 + 长按（带按压缩放），列表行共用 */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun Modifier.combinedPressable(scaleDown: Float = 0.975f, enabled: Boolean = true, onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier {
     val source = remember { MutableInteractionSource() }
@@ -412,5 +444,18 @@ fun Modifier.combinedPressable(scaleDown: Float = 0.975f, enabled: Boolean = tru
     val scale by animateFloatAsState(if (pressed && enabled) scaleDown else 1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium), label = "rowPress")
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
+        // 桌面端：右键（次要按键）等同于「长按」，用于歌单多选/卡片菜单；鼠标左键长按同样触发 onLongClick
+        .then(
+            if (enabled && onLongClick != null) Modifier.pointerInput(enabled, onLongClick) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val ev = currentEvent
+                    if (ev.buttons.isSecondaryPressed) {
+                        down.consume()
+                        onLongClick.invoke()
+                    }
+                }
+            } else Modifier
+        )
         .combinedClickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick, onLongClick = onLongClick)
 }

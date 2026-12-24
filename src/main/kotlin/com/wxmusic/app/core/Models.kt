@@ -24,7 +24,7 @@ data class Song(
     val qualities: List<String> = emptyList(),
     val qualityInfo: List<QualityInfo> = emptyList(),
     val platform: String = "",
-    val recordedAt: Long = 0L,             // >0 表示已入库记录（或已入库的搜索结果）
+    val recordedAt: Long = 0L,             // >0 表示已收藏（加入「我的歌单」）时间戳（或已收藏的搜索结果）
     val localUri: String = "",
     val localPath: String = "",
     val localSize: Long = 0L,
@@ -39,7 +39,7 @@ data class Song(
     val isRecorded: Boolean get() = recordedAt > 0L
     val displayPlatform: String get() = platform.ifBlank { Sources.label(source) }
 
-    /** 用于去重与入库匹配的规范化 key */
+    /** 用于去重与「我的歌单」匹配的规范化 key */
     val normKey: String get() = Text.normKey(title, artist)
 
     /** 最高可用音质的角标文字（如 FLAC / 仅 128K） */

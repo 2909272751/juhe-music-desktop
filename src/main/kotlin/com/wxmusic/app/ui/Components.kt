@@ -476,7 +476,11 @@ fun Double.fmtPts(): String = if (this == toLong().toDouble()) toLong().toString
 /** 小号全大写英文字母间距标签（杂志式眉题） */
 @Composable
 fun Eyebrow(text: String, color: Color = Palette.Accent2, modifier: Modifier = Modifier) {
-    Text(text, color = color, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold), modifier = modifier)
+    Text(
+        text, color = color,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.2.sp, fontWeight = FontWeight.Bold),
+        modifier = modifier, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
+    )
 }
 
 /** 横向细分割线 */
@@ -572,8 +576,11 @@ fun QualityOptionsList(
  * - 遮罩淡入 + 弹层从底部 spring 滑入；点遮罩 / 下拉 / 返回键关闭；圆角顶 + 拖拽把手
  * - 用全屏宽 Dialog 自绘，不依赖 Experimental Material3 API
  */
+/** v2.2.23：弹层内容可用高度（dp），子内容据此 heightIn(max) + verticalScroll，保证任何窗口/字号都完整可见 */
+internal val LocalSheetMaxHeight = androidx.compose.runtime.compositionLocalOf { 560.dp }
+
 @Composable
-private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
@@ -589,6 +596,7 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
         }
     }
     androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val maxH = 640.dp   // 桌面端：弹层最高 640dp（超出内部滚动），不再依赖 Android LocalConfiguration
         Box(Modifier.fillMaxSize()) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = progress.value }
@@ -597,12 +605,14 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
             )
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    // v2.2.23：整体高度封顶为 90% 窗口高，内容区在其内滚动——长标题/大字号绝不裁切最后一项
+                    .heightIn(max = maxH)
                     .graphicsLayer { translationY = (1f - progress.value.coerceIn(0f, 1f)) * 900f }
                     .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xCC1C1915), Color(0xD90E0D11), Color.White.copy(alpha = 0.02f))))
+                    // v2.2.22：弹层底色改为不透明实底（之前半透明会让底部导航/迷你条透出来）
+                    .background(Brush.verticalGradient(listOf(Color(0xFF221E19), Color(0xFF101016), Color(0xFF0A0A0E))))
                     .border(1.2.dp, GlassTokens.borderBrush, RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                     .glassHighlight(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                    
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onVerticalDrag = { change, drag ->
@@ -619,7 +629,15 @@ private fun BottomSheetHost(onDismiss: () -> Unit, content: @Composable () -> Un
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(Color(0x59FFFFFF)))
                 }
-                content()
+                // v2.2.23：内容容器 = 剩余高度，内部可滚动；CompositionLocal 把可用高度告诉子内容
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val sheetMaxFallback = (maxH - 80.dp).coerceAtLeast(120.dp)
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    val available = if (constraints.hasBoundedHeight) with(density) { constraints.maxHeight.toDp() } else sheetMaxFallback
+                    androidx.compose.runtime.CompositionLocalProvider(LocalSheetMaxHeight provides available.coerceAtLeast(120.dp)) {
+                        Column(Modifier.padding(bottom = 8.dp).verticalScroll(rememberScrollState())) { content() }
+                    }
+                }
             }
         }
     }
@@ -766,7 +784,7 @@ fun SongMoreSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("点击歌曲行直接播放；☆ 收藏＝入库（0 积分，之后搜索优先命中）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
+            Text("点击歌曲行直接播放；♡ 收藏＝加入「我的歌单」（0 积分，之后搜索优先命中）。", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

@@ -2,12 +2,15 @@ package com.wxmusic.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,8 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
@@ -56,8 +62,16 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,10 +127,22 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     var expandDesc by remember(target) { mutableStateOf(false) }
     var cacheHint by remember(target) { mutableStateOf("") }
     var renameOpen by remember(target) { mutableStateOf(false) }
-
+    // v2.2.18：歌单内多选删除（长按歌曲行进入）
+    var selectMode by remember(target) { mutableStateOf(false) }
+    val selectedKeys = remember(target) { androidx.compose.runtime.mutableStateOf<Set<String>>(emptySet()) }
+    var confirmRemove by remember(target) { mutableStateOf(false) }
     // 本地歌单
     val playlists by app.store.playlists.collectAsState()
     val localPl = remember(target.playlistId, playlists) { playlists.firstOrNull { it.id == target.playlistId } }
+    // 开发调试（仅本地验证用）：-Dwxmusic.debug.selectFirst=1 打开本地歌单时自动进入多选并选中首两首
+    LaunchedEffect(target.playlistId, localPl?.songs?.size) {
+        val flag = System.getProperty("wxmusic.debug.selectFirst")?.toIntOrNull() ?: 0
+        if (flag > 0 && target.playlistId.isNotBlank() && localPl != null && localPl.songs.isNotEmpty() && !selectMode) {
+            selectMode = true
+            selectedKeys.value = localPl.songs.take(minOf(flag, localPl.songs.size)).map { it.key }.toSet()
+        }
+    }
+
 
     LaunchedEffect(target, reload) {
         if (target.playlistId.isNotBlank()) { loading = false; songs = localPl?.songs ?: emptyList(); cacheHint = ""; return@LaunchedEffect }
@@ -135,6 +161,10 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
         } catch (e: Exception) { error = "加载失败：${e.message ?: "请检查网络"}，可点重试" }
         loading = false
     }
+    // v2.2.21：本地歌单不用快照 —— 歌单数据一变化（如点心形取消收藏）行立即消失（animateItem 淡出）
+    LaunchedEffect(localPl?.id, localPl?.songs) {
+        if (target.playlistId.isNotBlank()) songs = localPl?.songs ?: emptyList()
+    }
     fun loadMore() {
         if (target.kind != DetailKind.ARTIST || isEnd || loadingMore || loading) return
         loadingMore = true
@@ -147,11 +177,28 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
 
     val card = detail?.card ?: target.card
     val isLocalList = target.playlistId.isNotBlank()
-    Box(modifier.fillMaxSize().background(Palette.BgDeep)) {
+    fun exitSelect() { selectMode = false; selectedKeys.value = emptySet() }
+    // 返回键优先退出多选模式（不关闭详情页）
+    // 桌面端快捷键：多选模式下 Esc 退出多选、Delete 请求删除选中；非多选 Esc 关闭详情
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+    Box(
+        modifier.fillMaxSize().background(Palette.BgDeep)
+            .focusRequester(keyFocus)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) false
+                else when (ev.key) {
+                    Key.Escape -> { if (selectMode) { exitSelect(); true } else { onClose(); true } }
+                    Key.Delete -> { if (selectMode && isLocalList && selectedKeys.value.isNotEmpty()) { confirmRemove = true; true } else false }
+                    else -> false
+                }
+            }
+    ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
             // ---------- 头部：封面 + 标题 + 操作 ----------
             item(key = "dh") {
-                Box(Modifier.fillMaxWidth().height(300.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(max = 300.dp).height(if (isLocalList) 224.dp else 300.dp)) {
                     val cover = card.artwork.ifBlank { if (target.kind == DetailKind.ARTIST) target.artist?.avatar.orEmpty() else "" }
                     if (cover.isNotBlank()) {
                         RemoteImage(url = cover, contentDescription = null, modifier = Modifier.fillMaxSize().graphicsLayerBlur(), maxSize = 480)
@@ -159,40 +206,64 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xB30A0A0F), 0.45f to Color(0x800A0A0F), 1f to Palette.BgDeep)))
                     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                            RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { if (selectMode) exitSelect() else onClose() }) {
+                                Icon(if (selectMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack, if (selectMode) "退出多选" else "返回", tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
                             Spacer(Modifier.weight(1f))
-                            if (isLocalList) {
-                                // 本地歌单：重命名 + 删除（二次确认）
-                                RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { renameOpen = true }) { Icon(Icons.Rounded.Edit, "重命名歌单", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                            if (selectMode && isLocalList) {
+                                val allSelected = songs.isNotEmpty() && selectedKeys.value.size >= songs.size
+                                Text("已选 ${selectedKeys.value.size} 首", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), maxLines = 1)
                                 Spacer(Modifier.width(8.dp))
-                                ConfirmDeletePlaylistButton(app = app) { app.store.deletePlaylist(target.playlistId); app.showToast("已删除歌单"); onClose() }
+                                ActionPillDark(if (allSelected) "取消全选" else "全选") { selectedKeys.value = if (allSelected) emptySet() else songs.map { it.key }.toSet() }
+                                Spacer(Modifier.width(8.dp))
+                                ActionPillDark("删除", danger = true, enabled = selectedKeys.value.isNotEmpty()) { confirmRemove = true }
+                            }
+                            if (!selectMode && isLocalList) {
+                                // 本地歌单：重命名 + 删除（二次确认）；v2.2.21：「我的歌单」不显示（不可改名/删除）
+                                if (com.wxmusic.app.core.MyPlaylist.canModify(target.playlistId)) {
+                                    RoundIconButton(size = 40.dp, background = Color(0x33FFFFFF), onClick = { renameOpen = true }) { Icon(Icons.Rounded.Edit, "重命名歌单", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                                    Spacer(Modifier.width(8.dp))
+                                    ConfirmDeletePlaylistButton(app = app) { app.store.deletePlaylist(target.playlistId); app.showToast("已删除歌单"); onClose() }
+                                }
                             }
                         }
                         Spacer(Modifier.weight(1f))
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Box(Modifier.size(112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp))) {
+                            Box(Modifier.size(if (isLocalList) 92.dp else 112.dp).clip(if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))).border(1.dp, Color(0x26FFFFFF), if (target.kind == DetailKind.ARTIST) CircleShape else RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
                                 val art = card.artwork.ifBlank { target.artist?.avatar.orEmpty() }
                                 if (art.isNotBlank()) RemoteImage(url = art, contentDescription = card.title, modifier = Modifier.fillMaxSize(), maxSize = 320)
+                                else if (isLocalList) Icon(
+                                    if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic,
+                                    null, tint = if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) Palette.Bad else Palette.Accent2,
+                                    modifier = Modifier.size(if (isLocalList) 34.dp else 38.dp)
+                                )
                             }
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
                                 val kindLabel: String = when { isLocalList -> "我的歌单"; target.kind == DetailKind.ALBUM -> "专辑"; target.kind == DetailKind.SHEET -> "歌单"; target.kind == DetailKind.TOP -> "榜单"; else -> "歌手" }
                                 Eyebrow(kindLabel, Palette.Accent2)
                                 Spacer(Modifier.height(4.dp))
-                                Text(card.title.ifBlank { "未命名" }, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text((if (isLocalList) localPl?.name else null)?.ifBlank { null } ?: card.title.ifBlank { "未命名" }, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(3.dp))
                                 val meta = buildString {
-                                    if (card.artist.isNotBlank() && card.artist != "歌手") append(card.artist)
-                                    if (card.date.isNotBlank()) { if (isNotEmpty()) append(" · "); append(card.date) }
-                                    val n = if (isLocalList) songs.size else songs.size.takeIf { it > 0 } ?: card.worksNum
-                                    if (n > 0) { if (isNotEmpty()) append(" · "); append("$n 首") }
-                                    if (!isLocalList && target.source.isNotBlank()) append(if (isNotEmpty()) "  ·  " else "").append(Sources.label(target.source))
+                                    if (isLocalList) {
+                                        // v2.2.22：本地歌单计数只显示一次，从歌单实时数据派生（取消收藏后立即变 0 / 空）
+                                        val n = localPl?.songs?.size ?: songs.size
+                                        append(if (n > 0) "$n 首" else "空歌单")
+                                        if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) append(" · 0 积分")
+                                    } else {
+                                        if (card.artist.isNotBlank() && card.artist != "歌手") append(card.artist)
+                                        if (card.date.isNotBlank()) { if (isNotEmpty()) append(" · "); append(card.date) }
+                                        val n = songs.size.takeIf { it > 0 } ?: card.worksNum
+                                        if (n > 0) { if (isNotEmpty()) append(" · "); append("$n 首") }
+                                        if (target.source.isNotBlank()) append(if (isNotEmpty()) "  ·  " else "").append(Sources.label(target.source))
+                                    }
                                 }
                                 Text(meta, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (cacheHint.isNotBlank()) Text(cacheHint, color = Palette.Good, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp))
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(if (isLocalList) 16.dp else 12.dp))
                     }
                 }
             }
@@ -206,11 +277,13 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
             }
             // ---------- 操作条：播放全部 / 加入队列 / 加入歌单 / 下载全部 ----------
             item(key = "dactions") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // v2.2.21 曲库专项 R2：窄屏/大字体下操作条可横向滚动，4 个按钮不再被裁切
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        Modifier.weight(1f).clip(CircleShape).background(Palette.BrandGradient).pressScale(0.95f, true) {
+                        Modifier.clip(CircleShape).background(Palette.BrandGradient).pressScale(0.95f, true) {
+                            Unit
                             if (songs.isNotEmpty()) { app.playback.playFrom(songs, 0); app.showToast("播放全部：${songs.size} 首") } else app.showToast("列表为空", true)
-                        }.padding(vertical = 11.dp),
+                        }.padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.PlayArrow, "播放全部", tint = Palette.Ink, modifier = Modifier.size(18.dp))
@@ -218,7 +291,15 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         Text("播放全部", color = Palette.Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold))
                     }
                     ActionPill("加入队列") { val n = app.playback.addToQueue(songs); app.showToast(if (n > 0) "已加入播放队列：$n 首" else "已在队列中", n == 0) }
-                    ActionPill("加入歌单") { if (songs.isNotEmpty()) app.openPlaylistPicker(songs) }
+                    ActionPill("加入歌单") {
+                        if (songs.isNotEmpty()) {
+                            // v2.2.18：整张外部歌单加入本地歌单时直接用外部歌单原名（同名复用，不再弹选择器）
+                            if (!isLocalList && target.playlistId.isBlank() && card.title.isNotBlank()) {
+                                val (name, n) = app.store.addToPlaylistNamed(card.title, songs)
+                                app.showToast(if (n > 0) "已加入《$name》 $n 首" else "已在《$name》中", n == 0)
+                            } else app.openPlaylistPicker(songs)
+                        }
+                    }
                     ActionPill("下载") { app.downloads.enqueueAll(songs); app.showToast("已添加 ${songs.size} 首到下载") }
                 }
             }
@@ -230,7 +311,7 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         actionText = "重试", onAction = { reload++ }, accent = Palette.Warn
                     ) else ErrorState(title = "加载失败", message = error ?: "", onRetry = { reload++ })
                 }
-                songs.isEmpty() -> item(key = "dempty") { StateMessage(title = if (isLocalList) "歌单还是空的" else "暂无歌曲", subtitle = if (isLocalList) "在歌曲行或专辑/歌单页点「加入歌单」即可添加" else "换个内容试试", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.TextTertiary, modifier = Modifier.size(28.dp)) }, accent = Palette.Accent2) }
+                songs.isEmpty() -> item(key = "dempty") { StateMessage(title = if (isLocalList) "歌单还是空的" else "暂无歌曲", subtitle = if (isLocalList) (if (com.wxmusic.app.core.MyPlaylist.isSystem(target.playlistId)) "点歌曲行尾的 ♡ 即可收藏到这里；也可在专辑/歌单页点「加入歌单」" else "在歌曲行或专辑/歌单页点「加入歌单」即可添加") else "换个内容试试", icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.TextTertiary, modifier = Modifier.size(28.dp)) }, accent = Palette.Accent2) }
                 else -> itemsIndexed(songs, key = { i, s -> "ds-$i-${s.key}" }) { idx, song ->
                     SongRow(
                         app = app, song = song, index = idx, recorded = app.store.isRecorded(song.source, song.id),
@@ -238,6 +319,18 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                         playing = app.playback.current.collectAsState().value?.key == song.key,
                         playbackRunning = app.playback.isPlaying.collectAsState().value,
                         modifier = Modifier.animateItem(),
+                        selectMode = selectMode,
+                        selected = song.key in selectedKeys.value,
+                        onToggleSelect = {
+                            Unit
+                            val cur = selectedKeys.value
+                            selectedKeys.value = if (song.key in cur) cur - song.key else cur + song.key
+                        },
+                        onLongPress = if (isLocalList) ({
+                            Unit
+                            selectMode = true
+                            selectedKeys.value = setOf(song.key)
+                        }) else null,
                         onPlay = { app.playback.playFrom(songs, idx) },
                         onToggleRecord = { app.toggleRecord(song) },
                         onDownload = { app.downloads.enqueue(song, app.songPrefs[song.key] ?: app.settings.state.value.downloadQuality) },
@@ -253,6 +346,24 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
                 }
             }
         }
+        // v2.2.18：批量移出歌单二次确认
+        if (confirmRemove) {
+            val keys = selectedKeys.value
+            val plName = localPl?.name ?: card.title
+            ConfirmDialog(
+                title = "从《$plName》移除 ${keys.size} 首歌？",
+                message = "只从该歌单移除，不影响已下载的文件与在线可播性。",
+                confirmText = "移除", danger = true,
+                onConfirm = {
+                    songs = songs.filter { it.key !in keys }
+                    app.store.removeFromPlaylist(target.playlistId, keys.toList())
+                    app.showToast("已从《$plName》移除 ${keys.size} 首")
+                    confirmRemove = false
+                    exitSelect()
+                },
+                onDismiss = { confirmRemove = false }
+            )
+        }
         // 重命名歌单（本地歌单）
         if (renameOpen && isLocalList) {
             NameInputSheet(
@@ -265,10 +376,177 @@ fun DetailOverlay(app: WxApp, nav: DiscoverNav, target: DetailTarget, onClose: (
     }
 }
 
+/** v2.2.23：歌单卡片长按菜单——居中卡片弹窗（3 项以内最简洁；不依赖底部 insets，任何字号都不裁切） */
+@Composable
+private fun PlaylistActionDialog(
+    title: String,
+    subtitle: String,
+    actions: List<Pair<String, () -> Unit>>,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    // 0→1 入场（缩放 + 淡入），1→0 退场（稍快），关窗等动画播完再真正 dismiss
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow, visibilityThreshold = 0.001f))
+    }
+    val animateOut: (() -> Unit) -> Unit = { after ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                progress.animateTo(0f, androidx.compose.animation.core.tween(130, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+                after()
+            }
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { animateOut(onDismiss) },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val p = progress.value.coerceIn(0f, 1f)
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // 遮罩
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = p }
+                    .background(Color.Black.copy(alpha = 0.66f))
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { animateOut(onDismiss) }
+            )
+            Column(
+                Modifier.fillMaxWidth(0.88f).widthIn(max = 340.dp)
+                    .graphicsLayer {
+                        alpha = p
+                        scaleX = 0.92f + 0.08f * p
+                        scaleY = 0.92f + 0.08f * p
+                        translationY = (1f - p) * 28.dp.toPx()
+                    }
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF262229), Color(0xFF14131A), Color(0xFF0D0C11))))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
+                    
+                    
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 6.dp)) {
+                    Eyebrow("PLAYLIST", Palette.Accent2)
+                    Spacer(Modifier.height(4.dp))
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
+                // 动作列表：超高时可滚动（字号极大时也不会裁切）
+                // 可用高度按屏幕 82% 估算（居中卡片不依赖 sheet 的 insets），极端字号下动作列表可滚动
+                val maxList = 520.dp   // 桌面端：动作列表最大高度（超高滚动）
+                Column(Modifier.fillMaxWidth().heightIn(max = maxList).verticalScroll(rememberScrollState())) {
+                    for ((label, act) in actions) {
+                        val danger = label.startsWith("删除")
+                        Row(
+                            Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                                Unit
+                                animateOut { onDismiss(); act() }
+                            }.padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                label, color = if (danger) Color(0xFFFF9AA6) else Palette.TextPrimary,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (label != actions.last().first) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x0FFFFFFF)))
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
+                // 取消（与动作区区分）
+                Row(
+                    Modifier.fillMaxWidth().pressScale(0.985f, true) {
+                        Unit
+                        animateOut(onDismiss)
+                    }.padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+                ) {
+                    Text("取消", color = Palette.TextSecondary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
+                }
+            }
+        }
+    }
+}
+
+/** v2.2.20：歌单卡片长按菜单（弹层版，v2.2.23 起仅用于「合并到其他歌单…」的目标选择列表） */
+@Composable
+private fun PlaylistActionSheet(title: String, subtitle: String, actions: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit) {
+    BottomSheetHost(onDismiss = onDismiss) {
+        val sheetMax = LocalSheetMaxHeight.current
+        // 头部固定（约 96dp：eyebrow + 单行标题 + 可选副标题 + 间距），其余全给动作列表
+        val listMax = (sheetMax - 112.dp).coerceAtLeast(120.dp)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("PLAYLIST", Palette.Accent2)
+                    Spacer(Modifier.height(3.dp))
+                    // 长歌单名：单行省略，绝不把菜单项挤出屏幕
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                RoundIconButton(size = 32.dp, background = Color(0x0FFFFFFF), onClick = onDismiss) { Icon(Icons.Rounded.Close, "关闭", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp)) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = listMax).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for ((label, act) in actions) {
+                    val danger = label.startsWith("删除")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().pressScale(0.98f, true) {
+                            Unit
+                            onDismiss(); act()
+                        }
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (danger) Palette.Bad.copy(alpha = 0.12f) else Color(0x0DFFFFFF))
+                            .border(1.dp, if (danger) Palette.Bad.copy(alpha = 0.45f) else Palette.Line, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            label, color = if (danger) Color(0xFFFFC9D0) else Palette.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** v2.2.18：深色/危险样式的小胶囊（多选工具条用） */
+@Composable
+private fun ActionPillDark(text: String, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val fg = when { !enabled -> Color(0x66FFFFFF); danger -> Color(0xFFFFC9D0); else -> Color.White }
+    Box(
+        Modifier.clip(CircleShape)
+            .background(if (danger) Palette.Bad.copy(alpha = if (enabled) 0.85f else 0.35f) else Color(0x2EFFFFFF))
+            .border(1.dp, if (danger) Palette.Bad.copy(alpha = 0.9f) else Color(0x44FFFFFF), CircleShape)
+            .pressScale(0.93f, enabled) {
+                if (enabled) Unit
+                onClick()
+            }
+            .padding(horizontal = 13.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = fg, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1) }
+}
+
 @Composable
 private fun ActionPill(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.93f, true, onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        Modifier.clip(CircleShape).background(Color(0x14FFFFFF)).border(1.dp, Palette.LineStrong, CircleShape).pressScale(0.93f, true) {
+            Unit
+            onClick()
+        }.padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) { Text(text, color = Palette.TextPrimary, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1) }
 }
@@ -284,11 +562,23 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    // v2.2.20：歌单卡片长按菜单（重命名 / 合并 / 删除）；合并 = 选目标歌单去重追加后删除源歌单
+    var menuFor by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    // 开发调试（仅本地验证用）：-Dwxmusic.debug.playlistMenu=<id> 自动打开该歌单卡片菜单
+    LaunchedEffect(playlists.size) {
+        val id = System.getProperty("wxmusic.debug.playlistMenu")
+        if (!id.isNullOrBlank() && menuFor == null) playlists.firstOrNull { it.id == id }?.let { menuFor = it }
+    }
+    var mergeSource by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
+    var deleteFor by remember { mutableStateOf<com.wxmusic.app.core.LocalPlaylist?>(null) }
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("我的歌单 · ${playlists.size}", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("我的歌单 · ${playlists.size}", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                if (playlists.size > 1) Text("长按歌单卡片可重命名 / 合并 / 删除", color = Palette.TextTertiary, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), maxLines = 1)
+            }
             Row(
-                Modifier.clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).pressScale(0.93f, true) { creating = true; newName = "" }.padding(horizontal = 10.dp, vertical = 5.dp),
+                Modifier.clip(CircleShape).background(Palette.Accent.copy(alpha = 0.18f)).border(1.dp, Palette.Accent.copy(alpha = 0.5f), CircleShape).pressScale(0.93f, true) { Unit; creating = true; newName = "" }.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Add, "新建歌单", tint = Palette.Accent2, modifier = Modifier.size(14.dp))
@@ -310,7 +600,7 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GradientButton("创建", Modifier.weight(1f)) {
-                        val pl = app.store.createPlaylist(newName.ifBlank { "我的歌单" }); creating = false; app.showToast("已创建歌单《${pl.name}》")
+                        val pl = app.store.createPlaylist(newName.trim().ifBlank { "新歌单" }); creating = false; app.showToast("已创建歌单《${pl.name}》")
                     }
                     GhostButton("取消", Modifier.weight(1f)) { creating = false }
                 }
@@ -321,26 +611,48 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
         } else {
             for (pl in playlists) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).pressScale(0.98f, true) {
-                        nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "我的歌单 · ${pl.songs.size} 首", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
-                    }.clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).combinedPressable(
+                        scaleDown = 0.98f,
+                        onClick = {
+                            nav.open(DetailTarget(DetailKind.SHEET, CollectionCard(id = pl.id, title = pl.name, artist = "", artwork = pl.cover, worksNum = pl.songs.size, source = "local"), "local", playlistId = pl.id))
+                        },
+                        onLongClick = {
+                            Unit
+                            // v2.2.22：没有可用动作时不弹空面板（系统歌单不可改名/删除，且只有 1 个歌单时也无从合并）
+                            val hasActions = !com.wxmusic.app.core.MyPlaylist.isSystem(pl.id) || playlists.size > 1
+                            if (hasActions) menuFor = pl
+                            else app.showToast("「${pl.name}」是系统歌单，不可重命名或删除", true)
+                        }
+                    ).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).border(1.dp, Palette.Line, RoundedCornerShape(18.dp)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218))))) {
+                    val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
+                    // v2.2.21 曲库专项 R2：封面 56→52dp、圆角 14→12dp，与歌曲行 60dp 封面 / 18dp 卡片形成比例层级
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))), contentAlignment = Alignment.Center) {
                         if (pl.cover.isNotBlank()) RemoteImage(url = pl.cover, contentDescription = pl.name, modifier = Modifier.fillMaxSize(), maxSize = 180)
-                        else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(24.dp)) }
+                        // v2.2.18：「我的歌单」专用封面（心形）
+                        else Icon(if (isSystem) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (isSystem) Palette.Bad else Palette.Accent2, modifier = Modifier.size(22.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(pl.name, color = Palette.TextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(pl.songs.firstOrNull()?.let { "${pl.songs.size} 首 · ${it.title} 等" } ?: "空歌单 · 点开可添加或删除", color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            pl.songs.firstOrNull()?.let { "${pl.songs.size} 首 · ${it.title} 等" }
+                                ?: if (com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)) "收藏的歌会出现在这里" else "空歌单 · 点开可添加或删除",
+                            color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    // 重命名（v1.4.0）
-                    RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = { renaming = pl }) {
-                        Icon(Icons.Rounded.Edit, "重命名歌单", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
+                    // 重命名（v1.4.0）；v2.2.18：「我的歌单」不可重命名/删除
+                    if (!isSystem) {
+                        RoundIconButton(size = 38.dp, background = Color(0x0FFFFFFF), border = Palette.Line, onClick = { Unit; renaming = pl }) {
+                            Icon(Icons.Rounded.Edit, "重命名歌单", tint = Palette.TextSecondary, modifier = Modifier.size(17.dp))
+                        }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    RoundIconButton(size = 38.dp, background = Palette.Accent.copy(alpha = 0.18f), border = Palette.Accent.copy(alpha = 0.5f), onClick = { if (pl.songs.isNotEmpty()) { app.playback.playFrom(pl.songs, 0); app.showToast("播放歌单《${pl.name}》") } }) {
+                    Spacer(Modifier.width(4.dp))
+                    RoundIconButton(size = 38.dp, background = Palette.Accent.copy(alpha = 0.18f), border = Palette.Accent.copy(alpha = 0.5f), onClick = {
+                        Unit
+                        if (pl.songs.isNotEmpty()) { app.playback.playFrom(pl.songs, 0); app.showToast("播放歌单《${pl.name}》") }
+                    }) {
                         Icon(Icons.Rounded.PlayArrow, "播放歌单", tint = Palette.Accent2, modifier = Modifier.size(19.dp))
                     }
                 }
@@ -351,6 +663,53 @@ fun PlaylistSection(app: WxApp, nav: DiscoverNav, modifier: Modifier = Modifier)
                 title = "重命名歌单", eyebrow = "RENAME PLAYLIST", placeholder = "歌单名称", initial = pl.name, confirmText = "保存",
                 onConfirm = { n -> val trimmed = n.trim(); if (trimmed.isNotEmpty()) { app.store.renamePlaylist(pl.id, trimmed); app.showToast("已重命名为《$trimmed》") } },
                 onDismiss = { renaming = null }
+            )
+        }
+        // v2.2.20：歌单卡片长按菜单
+        menuFor?.let { pl ->
+            val isSystem = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
+            PlaylistActionDialog(
+                title = pl.name,
+                subtitle = "${pl.songs.size} 首" + (if (isSystem) " · 系统歌单" else ""),
+                actions = buildList {
+                    if (!isSystem) add("重命名" to { menuFor = null; renaming = pl })
+                    if (playlists.size > 1) add("合并到其他歌单…" to { menuFor = null; mergeSource = pl })
+                    if (!isSystem) add("删除歌单" to { menuFor = null; deleteFor = pl })
+                },
+                onDismiss = { menuFor = null }
+            )
+        }
+        // 合并：选择目标歌单（源为「我的歌单」时仅允许并入它，不允许删除它）
+        mergeSource?.let { src ->
+            val targets = playlists.filter { it.id != src.id }
+            PlaylistActionSheet(
+                title = "合并《${src.name}》到…",
+                subtitle = "去重追加后删除源歌单" + if (com.wxmusic.app.core.MyPlaylist.isSystem(src.id)) "（「我的歌单」本身保留）" else "",
+                actions = targets.map { t ->
+                    "《${t.name}》（${t.songs.size} 首）" to {
+                        val (added, total) = app.store.mergePlaylist(src.id, t.id)
+                        mergeSource = null
+                        app.showToast(
+                            when {
+                                added < 0 -> "「我的歌单」不能作为合并源删除"
+                                added == 0 && total == 0 -> "两个歌单都是空的，已删除源歌单"
+                                added == 0 -> "目标歌单已包含全部歌曲，源歌单已删除"
+                                else -> "已合并 $added 首到《${t.name}》" + if (com.wxmusic.app.core.MyPlaylist.isSystem(src.id)) "" else "，已删除《${src.name}》"
+                            },
+                            added < 0
+                        )
+                    }
+                },
+                onDismiss = { mergeSource = null }
+            )
+        }
+        deleteFor?.let { pl ->
+            ConfirmDialog(
+                title = "删除歌单《${pl.name}》？",
+                message = "只删除这个歌单（${pl.songs.size} 首），不会删除已下载的文件；歌曲仍在「我的歌单」或其他歌单里时不受影响。",
+                confirmText = "删除", danger = true,
+                onConfirm = { app.store.deletePlaylist(pl.id); app.showToast("已删除歌单《${pl.name}》"); deleteFor = null },
+                onDismiss = { deleteFor = null }
             )
         }
     }
@@ -376,9 +735,10 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (pl in playlists) {
+                for (pl in playlists.sortedBy { if (com.wxmusic.app.core.MyPlaylist.isSystem(it.id)) 0 else 1 }) {
                     Row(
                         Modifier.fillMaxWidth().pressScale(0.97f, true) {
+                            Unit
                             val n = app.store.addToPlaylist(pl.id, songs)
                             app.showToast(if (n > 0) "已添加 $n 首到《${pl.name}》" else "这些歌已在《${pl.name}》中", n == 0)
                             onDismiss()
@@ -386,7 +746,8 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Color(0xFF2A2118), Color(0xFF141218)))), contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = Palette.Accent2, modifier = Modifier.size(20.dp))
+                            val sys = com.wxmusic.app.core.MyPlaylist.isSystem(pl.id)
+                            Icon(if (sys) Icons.Rounded.Favorite else Icons.AutoMirrored.Rounded.QueueMusic, null, tint = if (sys) Palette.Bad else Palette.Accent2, modifier = Modifier.size(20.dp))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -412,7 +773,7 @@ fun PlaylistPickerDialog(app: WxApp, songs: List<Song>, onDismiss: () -> Unit) {
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientButton("创建并添加", Modifier.weight(1f)) {
-                                val pl = app.store.createPlaylist(newName.ifBlank { "我的歌单" })
+                                val pl = app.store.createPlaylist(newName.trim().ifBlank { "新歌单" })
                                 val n = app.store.addToPlaylist(pl.id, songs)
                                 app.showToast("已新建《${pl.name}》并添加 $n 首")
                                 onDismiss()

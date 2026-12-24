@@ -45,7 +45,7 @@ $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JuheMusic"
 New-Item -Path $key -Force | Out-Null
 $sizeKb = [int](((Get-ChildItem $InstallDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1KB)
 Set-ItemProperty -Path $key -Name DisplayName -Value "聚合音乐"
-Set-ItemProperty -Path $key -Name DisplayVersion -Value "0.2.1"
+Set-ItemProperty -Path $key -Name DisplayVersion -Value "0.3.0"
 Set-ItemProperty -Path $key -Name Publisher -Value "Juhe Music"
 Set-ItemProperty -Path $key -Name DisplayIcon -Value $exe
 Set-ItemProperty -Path $key -Name InstallLocation -Value $InstallDir

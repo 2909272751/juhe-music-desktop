@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -116,13 +117,13 @@ fun SearchPage(
     app: WxApp,
     ctrl: SearchController,
     onNavigateSettings: () -> Unit,
-    onNavigateLibrary: () -> Unit,
     bottomContentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     onRequestQqLogin: (() -> Unit)? = null
 ) {
     val st = ctrl.state
     val settings by app.settings.state.collectAsState()
+    // v2.2.18：收藏 = 我的歌单（records 是其镜像，继续用于行内心形状态）
     val records by app.store.records.collectAsState()
     val localList by app.store.local.collectAsState()
     val online by app.online.collectAsState()
@@ -174,7 +175,7 @@ fun SearchPage(
     ) {
         // ============ 顶部：眉题 + 大标题 + 积分/设置 ============
         item(key = "header") {
-            Column(Modifier.padding(horizontal = 20.dp)) {
+            Column(Modifier.statusBarsPadding().padding(horizontal = 20.dp)) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("JUHE · MUSIC", Palette.Accent2, Modifier.weight(1f))
@@ -193,7 +194,7 @@ fun SearchPage(
                     ) {
                         Icon(Icons.Rounded.WifiOff, null, tint = Palette.Warn, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("离线中 · 入库记录与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
+                        Text("离线中 · 我的歌单与已下载文件仍可 0 积分播放", color = Palette.Warn, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 // v2.2.0：首次启动/未填写 Key 时，搜索前直接引导去设置（不再内置测试 Key）
@@ -227,10 +228,10 @@ fun SearchPage(
             }
         }
 
-        // ============ 来源选择（选源省积分） ============
+        // ============ 来源选择（v2.2.21：来源名+积分并入标题行，「设为默认」并入 chips 行，去掉重复描述行） ============
         item(key = "sources") {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Eyebrow("SEARCH SOURCE", Palette.TextTertiary, Modifier.weight(1f))
                     val def = Sources.def(source)
@@ -238,11 +239,14 @@ fun SearchPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(Color(sourceColor(source))))
                             Spacer(Modifier.width(5.dp))
-                            Text("${def.label} · 约 ${def.points.fmtPts()} 积分/次", color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                if (def.key == Sources.AUTO) "多源 · 约 ${def.points.fmtPts()} 分/次" else "${def.label} · 约 ${def.points.fmtPts()} 分/次",
+                                color = Palette.TextSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -257,7 +261,7 @@ fun SearchPage(
                             onSelect = { key ->
                                 if (key == source) return@SourceChip
                                 if (key == Src.QQ_ACCT && !app.qqAccount.isLoggedIn && !app.settings.state.value.qqTipShown) {
-                                    // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与入库，播放需登录）
+                                    // 首次选 QQ 账号：提示登录方式（未登录仅能搜索与收藏，播放需登录）
                                     Unit
                                     app.settings.update { it.copy(qqTipShown = true) }
                                     onRequestQqLogin?.invoke()
@@ -276,49 +280,38 @@ fun SearchPage(
                     } else {
                         MoreSourcesChip("管理", selected = false) { onNavigateSettings() }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                val def = Sources.def(source)
-                if (def != null && !def.maintaining) {
-                    // v2.1.0：只保留必要信息（来源计价），去掉营销式描述
-                    val desc = when (def.key) {
-                        Sources.AUTO -> "酷我 + 网易云 + 咪咕"
-                        Src.QQ_ACCT -> "官方直连 · 0 积分"
-                        else -> ""
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(desc, color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), lineHeight = 17.sp)
-                        if (source != "auto" && settings.defaultSource != source) {
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "设为默认", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.clip(CircleShape).border(1.dp, Palette.Accent2.copy(alpha = 0.4f), CircleShape)
-                                    .pressScale(0.92f, true) {
-                                        app.settings.update { it.copy(defaultSource = source) }
-                                        app.showToast("已将「${Sources.label(source)}」设为默认来源")
-                                    }.padding(horizontal = 11.dp, vertical = 5.dp)
-                            )
-                        }
+                    // v2.2.21：「设为默认」移入本行，不再单独占一行
+                    if (source != "auto" && settings.defaultSource != source) {
+                        Box(
+                            Modifier.clip(CircleShape).border(1.dp, Palette.Accent2.copy(alpha = 0.45f), CircleShape)
+                                .pressScale(0.92f, true) {
+                                    Unit
+                                    app.settings.update { it.copy(defaultSource = source) }
+                                    app.showToast("已将「${Sources.label(source)}」设为默认来源")
+                                }.padding(horizontal = 11.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("设为默认", color = Palette.Accent2, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
             }
         }
 
         // ============ 最近搜索（仅在未输入关键词且有历史时展示） ============
         if (st.query.isBlank() && settings.searchHistory.isNotEmpty()) item(key = "recent") {
             Column(Modifier.padding(horizontal = 20.dp)) {
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.History, null, tint = Palette.TextTertiary, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(5.dp))
                     Eyebrow("RECENT", Palette.TextTertiary, Modifier.weight(1f))
                     Text("清空", color = Palette.TextTertiary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.pressScale(0.92f, true) { app.settings.clearSearchHistory() }.padding(4.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (h in settings.searchHistory) HotChip(h, highlighted = false) { ctrl.updateQuery(h); doSearch(h) }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
             }
         }
 
@@ -337,7 +330,7 @@ fun SearchPage(
         if (searchType == 0) item(key = "resultHead") {
             Column(Modifier.padding(horizontal = 20.dp)) {
                 when {
-                    // v2.2.10：入库记录命中不再用绿色大横幅，改为普通结果摘要行 + 右侧小「在线搜索」
+                    // v2.2.18：歌单命中改用普通结果摘要行 + 右侧小「在线搜索」
                     st.fromRecords -> ResultSummary(
                         query = st.query, source = source, count = st.results.size,
                         arrived = emptyList(), points = 0.0,
@@ -382,11 +375,8 @@ fun SearchPage(
                     actionText = "重试", onAction = { ctrl.retry(source) }, accent = Palette.Accent2, modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
-        } else if (searchType == 0 && st.query.isBlank() && display.isEmpty()) {
-            item(key = "idle") {
-                IdleHome(records, localList, onNavigateLibrary)
-            }
         }
+        // v2.2.25：首页空闲时的「我的歌单 / 已下载」两张快捷入口卡已移除（用户要求删掉）
 
         // ============ 结果列表（单曲） ============
         if (searchType == 0) itemsIndexed(display, key = { _, s -> s.key + "|" + s.recordedAt + "|" + s.title + "|" + s.artist }) { idx, song ->
@@ -404,10 +394,11 @@ fun SearchPage(
                 },
                 onToggleRecord = {
                     Unit
-                    if (song.isRecorded && st.fromRecords) {
-                        app.toggleRecord(song)
-                        ctrl.refreshFromRecords(RecordMatch.match(st.query, app.store.records.value))
-                    } else app.toggleRecord(song)
+                    app.toggleRecord(song)
+                    if (st.fromRecords) {
+                        // 歌单命中列表里移出一首后立即刷新该列表
+                        ctrl.refreshFromRecords(RecordMatch.match(st.query, app.store.allPlaylistSongs()))
+                    }
                 },
                 onDownload = {
                     Unit

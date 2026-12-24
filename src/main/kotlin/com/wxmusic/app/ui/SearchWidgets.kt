@@ -156,7 +156,7 @@ internal fun PointsPill(app: WxApp) {
                     }
                     Spacer(Modifier.height(14.dp))
                     // v2.1.0：极简文案（积分规则压成一句，细节留在各来源 chips 上）
-                    Text("搜索 1.5–2 分/次 · 解析 0.5–1 分/首 · 入库/本地 0 积分", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 18.sp)
+                    Text("搜索 1.5–2 分/次 · 解析 0.5–1 分/首 · 我的歌单/本地 0 积分", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, lineHeight = 18.sp)
                     if (history.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Hairline()
@@ -369,8 +369,8 @@ internal fun ResultSummary(
         Column(Modifier.weight(1f)) {
             val arrivedLabel = (Sources.AUTO_KEYS + Src.QQ_ACCT).filter { it in arrived }.joinToString(" + ") { Sources.label(it) }
             Eyebrow(
-                if (recordsHit) "RECORDS · 入库记录" else if (source == Sources.AUTO) "RESULTS · ${arrivedLabel.ifBlank { "在线搜索" }}" else "RESULTS · ${Sources.label(source)}",
-                if (recordsHit) Palette.Good else Palette.Accent2
+                if (recordsHit) "PLAYLIST · 我的歌单" else if (source == Sources.AUTO) "RESULTS · ${arrivedLabel.ifBlank { "在线搜索" }}" else "RESULTS · ${Sources.label(source)}",
+                if (recordsHit) Palette.Bad else Palette.Accent2
             )
             Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.Bottom) {
@@ -380,7 +380,7 @@ internal fun ResultSummary(
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                if (recordsHit) "入库记录直接播放 0 积分 · 未调用在线接口" else "本次在线操作 ≈${points.fmtPts()} 积分 · 点音质标签看明细",
+                if (recordsHit) "歌单内歌曲 0 积分 · 未调用在线接口" else "本次在线操作 ≈${points.fmtPts()} 积分 · 点音质标签看明细",
                 color = Palette.TextTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
@@ -402,16 +402,6 @@ internal fun ResultSummary(
 // ====================================================================== 空闲首页引导
 
 @Composable
-internal fun IdleHome(records: List<Song>, localList: List<Song>, onNavigateLibrary: () -> Unit) {
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.Star, Palette.Good, "${records.size}", "已入库 · 0 积分", onNavigateLibrary)
-            QuickEntry(Modifier.weight(1f), Icons.Rounded.DownloadDone, Palette.Accent2, "${localList.size}", "已下载 · 0 积分", onNavigateLibrary)
-        }
-    }
-}
-
-@Composable
 internal fun TipLine(no: String, text: String) {
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
         Text(no, color = Palette.Accent, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 1.sp), modifier = Modifier.width(30.dp).padding(top = 2.dp))
@@ -419,19 +409,3 @@ internal fun TipLine(no: String, text: String) {
     }
 }
 
-@Composable
-internal fun QuickEntry(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, number: String, label: String, onClick: () -> Unit) {
-    Column(
-        modifier = modifier.pressScale(0.96f, true, onClick).glassSurface(RoundedCornerShape(22.dp)).padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.weight(1f))
-            Text("→", color = Palette.TextTertiary, style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(number, color = Palette.TextPrimary, style = MaterialTheme.typography.displayMedium)
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = Palette.TextSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-    }
-}

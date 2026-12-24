@@ -204,6 +204,92 @@ object QqDiscoverCodec {
         return scored.sortedByDescending { it.first }.map { it.second }.distinctBy { it.id }
     }
 
+    // ------------------------------------------------------------------ v2.2.17：desktop 分段搜索（songlist / album / singer）
+
+    /** desktop root → body（容错 req_0.data.body / data.body / body） */
+    private fun desktopBody(root: JsonObject): JsonObject? {
+        val req0 = root["req_0"].obj()
+        val data = (req0?.get("data").obj()) ?: root["data"].obj()
+        return data?.get("body").obj() ?: root["body"].obj()
+    }
+
+    /** 歌单关键词搜索结果（desktop search_type=3 → body.songlist.list） */
+    fun sheetsFromSearch(root: JsonObject, limit: Int = 40): List<CollectionCard> {
+        val body = desktopBody(root) ?: return emptyList()
+        val list = (body["songlist"].obj()?.get("list").arr()) ?: (body["disslist"].obj()?.get("list").arr()) ?: return emptyList()
+        val out = LinkedHashMap<String, CollectionCard>()
+        for (el in list) {
+            val o = el.obj() ?: continue
+            val id = (str(o["dissid"]).takeIf { it.isNotBlank() } ?: str(o["docid"]).takeIf { it.isNotBlank() }) ?: continue
+            val name = str(o["dissname"]).takeIf { it.isNotBlank() } ?: continue
+            val creator = str(o["creator"].obj()?.get("name")).ifBlank { "QQ音乐" }
+            val cover = httpsUrl(str(o["imgurl"]).removeSuffix("?n=1"))
+            out.putIfAbsent(
+                id,
+                CollectionCard(
+                    id = id, title = name, artist = creator,
+                    artwork = cover.ifBlank { albumArt(str(o["imgurl"]).substringAfterLast("M000").take(14)) },
+                    playCount = playCountText(long(o["listennum"])),
+                    description = str(o["introduction"]),
+                    worksNum = int(o["song_count"]),
+                    date = str(o["createtime"]).take(10),
+                    source = Src.QQ_ACCT
+                )
+            )
+            if (out.size >= limit) break
+        }
+        return out.values.toList()
+    }
+
+    /** 专辑关键词搜索结果（desktop search_type=2 → body.album.list） */
+    fun albumsFromSearch(root: JsonObject, limit: Int = 40): List<CollectionCard> {
+        val body = desktopBody(root) ?: return emptyList()
+        val list = body["album"].obj()?.get("list").arr() ?: return emptyList()
+        val out = LinkedHashMap<String, CollectionCard>()
+        for (el in list) {
+            val o = el.obj() ?: continue
+            val mid = (str(o["albumMID"]).takeIf { it.isNotBlank() } ?: str(o["albummid"])).takeIf { it.isNotBlank() } ?: continue
+            val name = (str(o["albumName"]).takeIf { it.isNotBlank() } ?: str(o["albumname"])).takeIf { it.isNotBlank() } ?: continue
+            val singer = str(o["singerName"]).ifBlank {
+                (o["singer_list"].arr()?.joinToString(" / ") { s -> str(s.obj()?.get("name")) } ?: "").trim()
+            }
+            out.putIfAbsent(
+                mid,
+                CollectionCard(
+                    id = mid, title = name, artist = singer.ifBlank { "未知歌手" },
+                    artwork = albumArt(mid).ifBlank { httpsUrl(str(o["albumPic"])) },
+                    date = str(o["publicTime"]).take(10),
+                    worksNum = int(o["song_count"]),
+                    source = Src.QQ_ACCT
+                )
+            )
+            if (out.size >= limit) break
+        }
+        return out.values.toList()
+    }
+
+    /** 歌手关键词搜索结果（desktop search_type=1 → body.singer.list） */
+    fun singersFromSearch(root: JsonObject, limit: Int = 40): List<ArtistCard> {
+        val body = desktopBody(root) ?: return emptyList()
+        val list = body["singer"].obj()?.get("list").arr() ?: return emptyList()
+        val out = LinkedHashMap<String, ArtistCard>()
+        for (el in list) {
+            val o = el.obj() ?: continue
+            val mid = (str(o["singerMID"]).takeIf { it.isNotBlank() } ?: str(o["mid"])).takeIf { it.isNotBlank() } ?: continue
+            val name = (str(o["singerName"]).takeIf { it.isNotBlank() } ?: str(o["name"])).takeIf { it.isNotBlank() } ?: continue
+            out.putIfAbsent(
+                mid,
+                ArtistCard(
+                    id = mid, name = name,
+                    avatar = singerArt(mid).ifBlank { httpsUrl(str(o["singerPic"])) },
+                    source = Src.QQ_ACCT
+                )
+            )
+            if (out.size >= limit) break
+        }
+        return out.values.toList()
+    }
+
     /** 全角→半角 + 小写 + 标点转空格 + 折叠空白（中文标点也视为分隔符） */
     fun normalizeText(s: String): String {
         val sb = StringBuilder(s.length)

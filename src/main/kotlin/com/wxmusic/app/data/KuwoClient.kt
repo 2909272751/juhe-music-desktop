@@ -46,8 +46,12 @@ class KuwoClient(
         const val MOBI_ALT = "http://mobi.kuwo.cn/mobi.s"
         const val SOURCE = "kwplayerhd_ar_6.6.6.6_tianbao_T1A_qirui.apk"
         const val UA = "okhttp/4.9.0"
-        /** 失败熔断时长：期间不再尝试旧接口（避免每首歌多一次失败请求） */
-        const val FAIL_HOLD_MS = 10 * 60_000L
+        /** 单曲级 NO_EKEY 负缓存时长（v2.2.14：10 分钟 → 2 分钟，久退回来不再被旧负缓存挡住） */
+        const val FAIL_HOLD_MS = 2 * 60_000L
+        /** 接口异常/不可达的全局熔断时长（v2.2.14：10 分钟 → 5 分钟） */
+        const val ERROR_HOLD_MS = 5 * 60_000L
+        /** 地区限制（407）熔断时长（保持 30 分钟） */
+        const val REGION_HOLD_MS = 30 * 60_000L
 
         fun defaultHttp(): OkHttpClient = Http.forKuwo()
 
@@ -93,6 +97,10 @@ class KuwoClient(
                 return KuwoLinkResult(fail = KuwoFail.REGION, reason = "酷我母带/全景声受地区版权限制（当前网络出口不在中国大陆，请关闭代理/VPN 后重试），已降级为 FLAC")
             }
             if (code != 0 && code != 200) {
+                // v2.2.14：上游返回「会员已到期/没会员/vip」等文案时不原样透出给用户（实际多为 ekey/链接过期），给友好文案
+                if (com.wxmusic.app.core.CacheFreshness.isVipExpiredMessage(msg)) {
+                    return KuwoLinkResult(fail = KuwoFail.NO_EKEY, reason = "酷我链接可能已过期，已重新获取并降级为 FLAC")
+                }
                 return KuwoLinkResult(fail = KuwoFail.ERROR, reason = "酷我接口返回 $code${if (msg.isNotBlank()) "：$msg" else ""}，已降级为 FLAC")
             }
             val data = dataObject(json) ?: return KuwoLinkResult(fail = KuwoFail.NO_EKEY, reason = "未取到解密密钥，已降级为 FLAC")
@@ -164,28 +172,38 @@ class KuwoLinkCache(private val client: KuwoClient) {
 
     suspend fun get(rid: String, quality: String): KuwoEncryptedLink? = request(rid, quality).link
 
-    /** 取链接（带熔断）：熔断期内直接返回失败原因，不发网络请求 */
-    suspend fun request(rid: String, quality: String): KuwoLinkResult {
+    /**
+     * 取链接（带熔断）：熔断期内直接返回失败原因，不发网络请求。
+     * v2.2.14：[force]=true 时忽略正向缓存/负缓存并清熔断重新请求；[maxAgeMs] 控制 ekey 最大复用时长（默认 200s，播放器侧可传 20 分钟）。
+     */
+    suspend fun request(rid: String, quality: String, force: Boolean = false, maxAgeMs: Long = 200_000L): KuwoLinkResult {
         val key = "$rid|${quality.lowercase()}"
         synchronized(lock) {
-            map[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(link = it.link) else map.remove(key) }
-            neg[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(fail = KuwoFail.NO_EKEY, reason = it.reason) else neg.remove(key) }
-            restrictedReason()?.let { return KuwoLinkResult(fail = restrictionKind() ?: KuwoFail.ERROR, reason = it) }
+            if (force) {
+                map.remove(key); neg.remove(key); resetRestriction()
+            } else {
+                map[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(link = it.link) else map.remove(key) }
+                neg[key]?.let { if (it.expiry > System.currentTimeMillis()) return KuwoLinkResult(fail = KuwoFail.NO_EKEY, reason = it.reason) else neg.remove(key) }
+                restrictedReason()?.let { return KuwoLinkResult(fail = restrictionKind() ?: KuwoFail.ERROR, reason = it) }
+            }
         }
         val res = client.requestEncrypted(rid, quality)
         synchronized(lock) {
             val link = res.link
             if (link != null) {
-                map[key] = Entry(link, System.currentTimeMillis() + 200_000L)
+                map[key] = Entry(link, System.currentTimeMillis() + maxAgeMs.coerceAtLeast(1_000L))
                 while (map.size > 40) { val it = map.entries.iterator(); if (it.hasNext()) { it.next(); it.remove() } else break }
             } else if (res.fail == KuwoFail.NO_EKEY) {
-                // 单曲级结果：只缓存该曲该档位，不触发全局熔断
+                // 单曲级结果：只缓存该曲该档位，不触发全局熔断（v2.2.14：负缓存 2 分钟）
                 neg[key] = NegEntry(res.reason, System.currentTimeMillis() + KuwoClient.FAIL_HOLD_MS)
                 while (neg.size > 80) { val it = neg.entries.iterator(); if (it.hasNext()) { it.next(); it.remove() } else break }
             } else {
                 failReason = res.reason
                 failKind = res.fail
-                failUntil = System.currentTimeMillis() + if (res.fail == KuwoFail.REGION) 30 * 60_000L else KuwoClient.FAIL_HOLD_MS
+                failUntil = System.currentTimeMillis() + when (res.fail) {
+                    KuwoFail.REGION -> KuwoClient.REGION_HOLD_MS
+                    else -> KuwoClient.ERROR_HOLD_MS
+                }
             }
         }
         return res

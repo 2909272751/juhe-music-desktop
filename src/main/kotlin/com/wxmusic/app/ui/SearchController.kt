@@ -156,7 +156,8 @@ class SearchController(private val app: WxApp, private val scope: kotlinx.corout
         state = state.copy(query = q)
         app.settings.pushSearchHistory(q)
         if (!forceFromRecords) {
-            val hits = RecordMatch.match(q, app.store.records.value)
+            // v2.2.18：入库并入歌单 → 先匹配全部本地歌单（我的歌单 + 自定义歌单）
+            val hits = RecordMatch.match(q, app.store.allPlaylistSongs())
             if (hits.isNotEmpty()) {
                 job?.cancel()
                 seq++

@@ -9,8 +9,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("聚合音乐")]
 [assembly: System.Reflection.AssemblyProduct("聚合音乐")]
 [assembly: System.Reflection.AssemblyCompany("Juhe Music")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
 [assembly: System.Reflection.AssemblyDescription("聚合音乐 Windows 桌面版启动器")]
 
 static class JuheMusicLauncher

@@ -69,6 +69,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.History
@@ -649,6 +651,25 @@ private fun NowPlayingContent(
                         }
                         Text(sub, color = Color(0xB3FFFFFF), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    // v2.2.18（对齐 Android）：播放页顶部栏心形收藏（与「我的歌单」同源；点按弹一下）
+                    val fav = app.store.isRecorded(song.source, song.id)
+                    val favScale = remember { Animatable(1f) }
+                    val heartScope = rememberCoroutineScope()
+                    RoundIconButton(size = 40.dp, background = if (fav) Palette.Bad.copy(alpha = 0.18f) else Color(0x1FFFFFFF), border = if (fav) Palette.Bad.copy(alpha = 0.5f) else Color(0x1FFFFFFF), onClick = {
+                        if (!song.isLocal) app.toggleRecord(song)
+                        heartScope.launch {
+                            favScale.snapTo(0.78f)
+                            favScale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium))
+                        }
+                    }) {
+                        Icon(
+                            if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            if (fav) "已收藏（点击移出我的歌单）" else "收藏到我的歌单",
+                            tint = if (fav) Palette.Bad else Color.White,
+                            modifier = Modifier.size(21.dp).graphicsLayer { scaleX = favScale.value; scaleY = favScale.value }
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Row(modifier = Modifier.clip(CircleShape).background(Color(0x1FFFFFFF)).border(1.dp, Color(0x1FFFFFFF), CircleShape).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
                         ViewModePill("封面", !showLyrics) { Unit; onShowLyrics(false) }
                         ViewModePill("歌词", showLyrics) { Unit; onShowLyrics(true) }
